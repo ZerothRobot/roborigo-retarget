@@ -1,0 +1,129 @@
+# Third-Party Notices
+
+本仓库（`origo-retarget`）的代码、机器人描述与动作数据来自多个来源。
+本文件列出这些来源、许可证与版权声明，以及本仓库对它们所做的修改。
+
+**任何引入或移除第三方代码、数据集、机器人描述的改动，都必须同步更新本文件。**
+同一份清单也登记在 [`../origo/THIRD_PARTY_NOTICES.md`](../origo/THIRD_PARTY_NOTICES.md)（全工作区总表）。
+
+---
+
+## 1. 代码来源
+
+### ccrpRepo/robot_retargeter —— 本仓库代码的主要迁移来源
+
+- **来源**：<https://github.com/ccrpRepo/robot_retargeter>
+- **版权**：ccrpRepo © 2026。备注：`robot_retargeter` 自身未标注版权主体，
+  同组织下的 [`wbc_fsm`](https://github.com/ccrpRepo/wbc_fsm) 在 License 一节自署为
+  「ccrpRepo / ZSTU Robotics © 2026」，此处按同一主体归属。
+- **许可证**：**上游未声明任何许可证。** 经核对：仓库根目录没有 `LICENSE` / `NOTICE` / `COPYING` 文件，
+  中英文 README 中也没有许可证章节，GitHub 的 license 字段为空。
+  按著作权法默认规则，这属于「保留所有权利」，**不等于可以自由使用、修改或再分发**。
+- **迁移内容**：
+  - `scripts/*.py`（`smpl_replay.py`、`robot_replay.py`、`robot_retarget.py`、`multi_robot_visualize.py`、`convert_bones_to_lafan1.py`）
+  - `bash/*.sh`（`retarget_from_robot.sh`、`retarget_from_smplx.sh`）
+  - `config/skeleton/skeleton.yaml`、`config/robot/g1.yaml`
+  - `requirements.txt`、`.gitignore`、`.gitattributes`
+  - `docs/retargeting-en.md`、`docs/retargeting-zh.md`（即上游的 `README.md` / `README_zh.md`）
+  - `docs/figures/*`（上游 README 使用的插图与预览 GIF）
+  - `asset/skeleton/`（SMPL-X 骨架 URDF/MJCF）
+- **本仓库所做的修改**（Apache-2.0 意义上的「声明修改」，此处如实列出）：
+  1. 裁剪：删除除 G1 与 Origo 之外的全部机器人配置（`config/robot/*.yaml`）与资产（`asset/robot/*`）。
+  2. `bash/*.sh` 的 `VIS_ROBOTS` 默认值改为 `g1 origo`，示例注释同步更新。
+  3. `scripts/multi_robot_visualize.py` 的 `--robots` 默认值由硬编码机器人列表改为 `["g1", "origo"]`。
+  4. `scripts/robot_retarget.py`、`robot_replay.py`、`smpl_replay.py` 的 argparse 默认配置路径
+     与 docstring 示例由 `h2.yaml` / `t800.yaml` / `agibot_x2.yaml` / `DR02.yaml` 改为 `origo.yaml`。
+  5. 每个迁移文件头部新增溯源头注释。
+  6. 上游 `setup.py` 改写为本仓库的 `pyproject.toml`。
+  7. 新增 `config/robot/origo.yaml`（草稿）与 `asset/robot/origo/`，均非上游内容。
+  8. 修正 `bash/retarget_from_robot.sh` 中「Step 1 跑 smpl_replay」的注释笔误（实际调用 `robot_replay.py`）。
+- **⚠️ 使用限制**：在取得上游作者书面授权之前，本仓库**仅限内部使用**，不得对外发布、再分发或商用。
+
+---
+
+## 2. 动作数据集
+
+### LAFAN1（Ubisoft La Forge Animation Dataset）
+
+- **位置**：`dataset/lafan1_g1/`（41 个 CSV）
+- **来源**：<https://github.com/ubisoft/ubisoft-laforge-animation-dataset>
+- **许可证**：**CC BY-NC-ND 4.0**（署名 — 非商业性使用 — 禁止演绎）
+- **说明**：这些 CSV 是把 LAFAN1 动作重定向到 Unitree G1 后的结果（根节点四元数 + 米，关节弧度），
+  作为 `retarget_from_robot.sh` 的源机器人动作输入。
+- **⚠️ 注意**：NC 禁止商业使用；**ND 禁止演绎**，而「重定向到 G1」本身已构成演绎作品，
+  因此**这些 CSV 不宜对外分发**，仅限内部研究使用。
+
+### AMASS / ACCAD
+
+- **位置**：`dataset/ACCAD/`（2 个 `.npz`：`Form_1_stageii.npz`、`C17_-_run_change_direction_stageii.npz`）
+- **来源**：<https://amass.is.tue.mpg.de/>（ACCAD 子集）
+- **许可证**：AMASS 自有许可，需注册并同意条款，**仅限非商业研究用途**；SMPL-X 模型文件本身未随本仓库分发
+  （见上游 README「SMPL-X models (downloaded separately)」一节）
+- **说明**：作为 `retarget_from_smplx.sh` 的人体动作输入。
+
+### BONES-SEED（Bones Studio）
+
+- **位置**：`dataset/bones_g1/`（已转换为 LAFAN1 格式）、`dataset/bones_g1_origin/`（原始 G1 格式）
+- **来源**：<https://huggingface.co/datasets/bones-studio/seed>
+- **许可证**：BONES-SEED License（HuggingFace 标注为 `license: other`），
+  条款见 <https://bones.studio/info/seed-license>；面向学术非商用用户，或年营收低于 100 万美元的公司
+- **说明**：原始格式（根节点欧拉角/厘米、关节角度制）需先用 `scripts/convert_bones_to_lafan1.py`
+  转换成本项目要求的 LAFAN1 格式。
+
+---
+
+## 3. 机器人描述资产
+
+### Unitree G1（源机器人）
+
+- **位置**：`asset/robot/g1_description/`（MJCF `g1_29dof_rev_1_0` + 64 个 STL）
+- **来源**：Unitree 官方 G1 机器人描述资产
+- **许可证**：本仓库未随附该资产的许可证文本；Unitree 官方机器人描述仓库通常以 BSD-3-Clause 提供，
+  **使用前请以实际取得该资产的官方仓库条款为准**
+- **用途**：作为 LAFAN1 / BONES-SEED 动作的源机器人，同时也可作为重定向的目标机器人之一。
+
+### Origo（本项目的目标机器人）
+
+- **位置**：`asset/robot/origo/`
+- **来源**：自有资产，来自 Zeroth 内部的 `edu3_nqj13_trainable_fullbody_v1` 训练化资产包
+  （SolidWorks 导出 → URDF/MJCF/USD 加工，含实测 SI 摩擦与阻尼合同）
+- **许可证**：自有，无第三方授权问题；`asset/robot/origo/asset_manifest.json` 记录了源文件 SHA256
+- **与 `origo-description` 的关系**：机器人描述的权威值是
+  [`../origo-description/assets/origo`](../origo-description/assets/origo)，本目录是自带的资产副本
+- **副本说明**：本副本的手臂 yaw 限位是旧的对称值 `±0.7854`，
+  而 `origo-description` 已修正为左 `-1.5708 ~ 0.7854`、右 `-0.7854 ~ 1.5708`；
+  两份 `PACKAGE_SHA256SUMS` 是按 Windows 换行（CRLF）生成的，在 Linux 上需先 `tr -d '\r'` 再校验，
+  且其中 `tools/__pycache__/*.pyc` 一条为陈旧条目（源包中同样不存在）。
+
+---
+
+## 4. Python 依赖
+
+以下依赖经由 `pyproject.toml` / `requirements.txt` 引入，不在本仓库内嵌：
+
+| 组件 | 许可证 | 版权 | 用途 |
+|---|---|---|---|
+| [mink](https://github.com/kevinzakka/mink) | Apache-2.0 | Copyright Kevin Zakka | 基于 MuJoCo 的逆运动学求解 |
+| [MuJoCo](https://github.com/google-deepmind/mujoco) | Apache-2.0 | Copyright Google DeepMind | 物理仿真与可视化 |
+| [smplx](https://github.com/vchoutas/smplx) | 见上游（模型文件另有限制） | Copyright Vassilis Choutas 等 | SMPL-X 人体模型加载 |
+| [trimesh](https://github.com/mikedh/trimesh) | MIT | Copyright Michael Dawson-Haggerty | 网格处理 |
+| [PyYAML](https://github.com/yaml/pyyaml) | MIT | Copyright Kirill Simonov 等 | 配置解析 |
+| [SciPy](https://github.com/scipy/scipy) | BSD-3-Clause | Copyright SciPy Developers | 数值计算 |
+| [PyTorch](https://github.com/pytorch/pytorch) | BSD-3-Clause | Copyright PyTorch Contributors | 张量计算 |
+| [tqdm](https://github.com/tqdm/tqdm) | MIT / MPL-2.0 | Copyright tqdm developers | 进度条 |
+| [pyGLFW](https://github.com/FlorianRhiem/pyGLFW) | MIT | Copyright Florian Rhiem | 键盘回调 |
+| [NumPy](https://github.com/numpy/numpy) | BSD-3-Clause | Copyright NumPy Developers | 数组计算 |
+
+重定向算法的参考实现另有 [GMR](https://github.com/Yanjieze/GMR)（MIT，Copyright 2025 Yanjieze），
+未内嵌于本仓库，登记在 [`../origo/THIRD_PARTY_NOTICES.md`](../origo/THIRD_PARTY_NOTICES.md)。
+
+---
+
+## 5. 合规要求
+
+1. **保留版权声明。** 任何保留下来的第三方代码文件，其版权头与许可证声明一律原文保留。
+2. **保留 NOTICE 内容。** 若上游后续补充 Apache-2.0 等许可证并附带 `NOTICE`，其内容必须随附。
+3. **声明修改。** 对第三方代码的修改逐条列在本文件第 1 节。
+4. **如实标注来源。** 可以重写实现，既有归属声明一律保留。
+5. **数据集不得越权分发。** LAFAN1（CC BY-NC-ND）、AMASS/ACCAD、BONES-SEED 均为非商业用途，
+   且 LAFAN1 明确禁止演绎——对外发布前必须逐项复核。

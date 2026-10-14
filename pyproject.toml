@@ -1,0 +1,40 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "origo-retarget"
+version = "0.1.0"
+description = "Motion retargeting pipeline from SMPL-X / source-robot motion to Origo humanoid joint trajectories."
+readme = "README.md"
+requires-python = ">=3.10"
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Operating System :: POSIX :: Linux",
+]
+dependencies = [
+    "mujoco>=3.9.0",
+    "mink>=1.1.1",
+    "numpy>=2.0,<3.0",
+    "torch>=2.0",
+    "PyYAML>=6.0",
+    "scipy>=1.13",
+    "tqdm>=4.66",
+    "glfw>=2.7",
+    "smplx>=0.1.28",
+    "trimesh>=4.0",
+]
+
+# 刻意不声明 license 字段：本仓库中迁移自 ccrpRepo/robot_retargeter 的代码，
+# 其上游未声明任何许可证，不能整体标注为 Apache-2.0 后再分发。
+# 来源、归属与本地修改清单见 THIRD_PARTY_NOTICES.md。
+
+[project.urls]
+Upstream = "https://github.com/ccrpRepo/robot_retargeter"
+
+[tool.setuptools]
+# 本仓库以脚本方式运行（python scripts/xxx.py），不发布可导入的包，
+# 安装本仓库只是为了拉齐依赖，因此包列表为空。
+packages = []

@@ -1,0 +1,17 @@
+# Runtime dependencies for origo-retarget.
+#
+# 迁移自 ccrpRepo/robot_retargeter（https://github.com/ccrpRepo/robot_retargeter），
+# 版本下限沿用上游在 Python 3.11 的 `mjlab` conda 环境中验证过的取值。
+#
+# 安装：pip install -r requirements.txt   或   pip install -e .
+
+mujoco>=3.9.0
+mink>=1.1.1
+numpy>=2.0,<3.0
+torch>=2.0
+PyYAML>=6.0
+scipy>=1.13
+tqdm>=4.66
+glfw>=2.7
+smplx>=0.1.28
+trimesh>=4.0

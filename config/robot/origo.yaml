@@ -1,0 +1,252 @@
+# =============================================================================
+# Origo 重定向配置 —— 草稿（DRAFT，尚未经过实机/训练验证）
+#
+# 本文件不是上游 ccrpRepo/robot_retargeter 的内容：上游只提供 g1/h2/t800 等
+# 机器人的配置，Origo 这一份是根据 Origo 的 22 个 body 名称新写的。
+#
+# 生成方式：以 config/robot/g1.yaml 为模板，把 body 名替换为 Origo 的，
+# 并按下面的「映射依据」逐条改写。字段语义以 scripts/ 中的代码为准
+# （robot_retarget.py 读取 robot_xml_path / robot_links / contact_links /
+#  ik_match_table / joints_limit_offset_degrees / keypoints_path；
+#  smpl_replay.py 与 robot_replay.py 另外读取 knee_angle_offset_degrees /
+#  key_frame_config）。
+#
+# ⚠️ 待确认项集中在文件末尾「DRAFT TODO」一节，未确认前不要用于训练数据生产。
+# =============================================================================
+
+robot_xml_path: "asset/robot/origo/mjcf/edu3_nqj13_trainable_fullbody.xml"
+verbose: True
+render_debug: False
+keypoints_path: "output_data/keypoints/origo/body_check_001__A548_M_from_g1_keypoints.pkl"
+
+# 关节限位补偿：key 是「子串匹配」而非精确关节名
+# （robot_retarget.py::_apply_joints_limit_offset 用 `key in joint_name` 匹配），
+# 因此 knee_joint 会同时命中 left_knee_joint / right_knee_joint。
+# 数值沿用 g1.yaml；Origo 膝关节 ROM 为 0 ~ 1.2217 rad，抬起下限是为了让 IK
+# 有一点点屈膝余量，是否需要按 Origo 的实测 ROM 重调【待确认】。
+joints_limit_offset_degrees:
+  knee_joint: [10.0, 0.0]
+  elbow_pitch_joint: [20.0, 0.0]
+
+# 两骨 IK 的膝盖弯曲强度（度）。上游文档建议实用值 15.0。
+knee_angle_offset_degrees: 15.0
+
+# -----------------------------------------------------------------------------
+# robot_links：骨架关键点 -> Origo body 的段落定义
+#
+# 键必须覆盖 config/skeleton/skeleton.yaml 的全部 14 条骨架链，否则
+# smpl_replay.py::compute_link_scale_factors 会抛
+# "Missing robot link length for skeleton link: ..."。
+#
+# 映射依据（对应 g1.yaml 的同名键）：
+#   g1: left_hip  = [hips_sphere, left_hip_roll_link]     （骨盆 -> 髋 roll）
+#   g1: left_thigh= [left_hip_roll_link, left_knee_link]  （髋 roll -> 膝）
+#   g1: left_calf = [left_knee_link, left_ankle_roll_link]（膝 -> 踝 roll）
+# Origo 的腿链是 base_link -> thigh_pitch -> thigh_roll -> thigh_yaw -> knee
+#   -> ankle_pitch -> ankle_roll，因此骨盆用 base_link、髋用 thigh_roll_link
+#   与 g1 的「跳过髋 pitch/yaw、以 roll 为髋关节参考」保持一致。
+# -----------------------------------------------------------------------------
+robot_links:
+  left_hip: [base_link, left_thigh_roll_link]
+  left_thigh: [left_thigh_roll_link, left_knee_link]
+  left_calf: [left_knee_link, left_ankle_roll_link]
+
+  right_hip: [base_link, right_thigh_roll_link]
+  right_thigh: [right_thigh_roll_link, right_knee_link]
+  right_calf: [right_knee_link, right_ankle_roll_link]
+
+  # g1 用 [hips_sphere, neck_sphere] 表示「骨盆 -> 颈」，Origo 上对应的可动段
+  # 只有 base_link -> torso_link（1 个腰 yaw 关节），故 neck 映射到躯干。
+  neck: [base_link, torso_link]
+  # ⚠️【待确认】Origo 没有 head / neck body，也没有颈关节。
+  # 这里把 head 折叠到 torso_link（机器人侧长度为 0），配合 ik_match_table 中
+  # head 的权重 (0, 0)，等于「不约束头部」。头/颈姿态因此不被跟踪。
+  head: [torso_link, torso_link]
+
+  # g1: left_shoulder = [neck_sphere, left_shoulder_roll_link]
+  # Origo 手臂链是 arm_pitch -> arm_roll -> arm_yaw -> elbow_pitch，
+  # 与腿同理取 arm_roll_link 作为「肩」参考体。
+  left_shoulder: [torso_link, left_arm_roll_link]
+  left_arm: [left_arm_roll_link, left_elbow_pitch_link]
+  # ⚠️【待确认】Origo 没有前臂/手部（肘之后就是末端），这条链长度为 0，
+  # 即 fore_arm 关键点会与肘重合；ik_match_table 中该点权重为 (0, 0)，不参与 IK。
+  left_fore_arm: [left_elbow_pitch_link, left_elbow_pitch_link]
+
+  right_shoulder: [torso_link, right_arm_roll_link]
+  right_arm: [right_arm_roll_link, right_elbow_pitch_link]
+  right_fore_arm: [right_elbow_pitch_link, right_elbow_pitch_link]
+
+# -----------------------------------------------------------------------------
+# contact_links：用于「接触锁定」（足端防滑）的目标 body 列表
+#
+# ⚠️ 已知限制【待处理】：
+# 上游实现（robot_retarget.py::setup_contact_targets）要求
+#   len(目标 contact_links) == len(源关键点 contact_names)
+# 源是 g1 时 contact_names 固定为 6 个：
+#   [left_foot_end, left_toe, right_foot_end, right_toe, left_hand, right_hand]
+# 而 Origo 既没有 toe / foot_end 也没有手部 body，只有左右两个踝 roll 体，
+# 因此这里只能给出 2 条。运行时脚本会打印
+#   "[contact target] skip: robot contact_links count 2 != keypoint contact_names count 6"
+# 接触锁定自动关闭 —— 动作仍可生成，但支撑相的足端漂移会明显一些。
+# 要真正打开，需要在 Origo 的 MJCF 里补 toe/heel site（或改上游代码按语义配对），
+# 而不是在这里硬凑 6 个 body（硬凑会导致同一个 body 建两个互相冲突的 FrameTask）。
+# -----------------------------------------------------------------------------
+contact_links: [left_ankle_roll_link, right_ankle_roll_link]
+
+# 以下接触检测参数沿用 g1.yaml，Origo 体型更小（9.27 kg、腿更短），
+# 触地高度阈值 0.05 m 与速度阈值 0.5 m/s 都需要按实际动作重标定【待确认】。
+contact_vel_calculate_window: 6
+contact_vel_threshold: 0.5
+contact_height_threshold: 0.05
+contact_height_lpf_alpha: 0.15
+contact_pos_fixed_factor: 15.0
+
+# -----------------------------------------------------------------------------
+# ik_match_table：骨架关键点 -> [Origo body, 位置权重, 旋转权重]
+#
+# 权重沿用 g1.yaml 的相对量级（骨盆 100 / 髋踝肩 30 / 肘腕 10）。
+# 位置权重与旋转权重同时为 0 的条目会被 robot_retarget.py 跳过（不建 IK 任务），
+# 这正是「Origo 没有对应自由度」时的关闭方式。
+# ⚠️【待确认】权重是根据 g1 的比例拍的，Origo 更矮更轻，需要按可视化和
+# task error 重新调；尤其是 thigh 的旋转权重 (0, 3.0) 是否合适。
+# -----------------------------------------------------------------------------
+ik_match_table: {
+  "hips_mean": ["base_link", 100, 0],
+
+  "left_hip": ["left_thigh_roll_link", 30, 3],
+  "left_thigh": ["left_knee_link", 0.0, 3.0],
+  "left_calf": ["left_ankle_roll_link", 30, 3],
+
+  "right_hip": ["right_thigh_roll_link", 30, 3],
+  "right_thigh": ["right_knee_link", 0.0, 3.0],
+  "right_calf": ["right_ankle_roll_link", 30, 3],
+
+  # Origo 无颈/头自由度：权重全 0，等价于不约束（保留键是为了与关键点负载对齐）。
+  "head": ["torso_link", 0, 0],
+
+  "left_shoulder": ["left_arm_roll_link", 30, 3],
+  "left_arm": ["left_elbow_pitch_link", 10.0, 1],
+  "left_fore_arm": ["left_elbow_pitch_link", 0, 0],
+
+  "right_shoulder": ["right_arm_roll_link", 30, 3],
+  "right_arm": ["right_elbow_pitch_link", 10.0, 1],
+  "right_fore_arm": ["right_elbow_pitch_link", 0, 0]
+}
+
+# -----------------------------------------------------------------------------
+# key_frame_config：骨架 body 姿态坐标系 -> 目标机器人 body 坐标系的轴映射。
+#
+# 该段逐字沿用上游 g1.yaml。上游不同机器人之间这一段的取值并不相同
+# （h2/r1 与 g1 相同，t800/pm01/DR02 与 g1 不同），说明它与目标机器人的
+# body 坐标系约定有关，不是纯源侧参数。
+# ⚠️【最重要的一项待确认】：Origo 的 body 坐标系是 SolidWorks -> URDF 导出时
+# 决定的，与 Unitree/其他厂商的约定未必一致。若重定向后出现整体姿态歪斜
+# （尤其是手臂与躯干），第一处要检查的就是这里的 axis_map_cols，
+# 需要用 Origo 的 URDF/MJCF 里各 link 的 rpy 重新推算。
+# -----------------------------------------------------------------------------
+key_frame_config:
+  hips_mean:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  left_up_leg:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  left_leg:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  left_foot:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  right_up_leg:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  right_leg:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  right_foot:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  shoulder_mean:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  left_arm:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [0.0, 1.0, 0.0]
+      z: [-1.0, 0.0, 0.0]
+  left_fore_arm:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [1.0, 0.0, 0.0]
+      y: [0.0, 1.0, 0.0]
+      z: [0.0, 0.0, 1.0]
+  left_hand:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [1.0, 0.0, 0.0]
+      y: [0.0, 1.0, 0.0]
+      z: [0.0, 0.0, 1.0]
+  right_arm:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [0.0, -1.0, 0.0]
+      z: [1.0, 0.0, 0.0]
+  right_fore_arm:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [-1.0, 0.0, 0.0]
+      y: [0.0, -1.0, 0.0]
+      z: [0.0, 0.0, 1.0]
+  right_hand:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [-1.0, 0.0, 0.0]
+      y: [0.0, -1.0, 0.0]
+      z: [0.0, 0.0, 1.0]
+  head:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+
+# =============================================================================
+# DRAFT TODO（本文件尚未验证通过的清单）
+#
+# 1. [最重要] key_frame_config 的 axis_map_cols 仍是 g1 的取值，需按 Origo
+#    URDF/MJCF 中各 link 的 rpy 重新推算并逐条验证。
+# 2. contact_links 只有 2 条 → 上游的接触锁定会自动跳过，足端防滑缺失；
+#    需要给 Origo MJCF 补 toe/heel site 或改上游按语义配对。
+# 3. ik_match_table 的权重比例、joints_limit_offset_degrees 的膝关节抬升、
+#    contact_* 阈值都沿用 g1，需要按 Origo 的实际体型与 ROM 重标定。
+# 4. head / fore_arm 两条链在 Origo 上长度为 0（被折叠到 torso/肘），
+#    头部与前臂姿态不被跟踪，这是有意的取舍，需要确认是否可接受。
+# 5. 双臂只有 4 自由度且无腕部，手部接触（上游的 left_hand/right_hand 接触点）
+#    在 Origo 上没有对应体，抓取类动作的表现需要单独评估。
+# =============================================================================
