@@ -27,6 +27,14 @@ dependencies = [
     "trimesh>=4.0",
 ]
 
+[project.optional-dependencies]
+# 仅供 tool/render_compare.py 的预览渲染使用，重定向管线本身不需要。
+preview = [
+    "Pillow>=10.0",
+    "imageio>=2.34",
+    "imageio-ffmpeg>=0.4",
+]
+
 # 刻意不声明 license 字段：本仓库中迁移自 ccrpRepo/robot_retargeter 的代码，
 # 其上游未声明任何许可证，不能整体标注为 Apache-2.0 后再分发。
 # 来源、归属与本地修改清单见 THIRD_PARTY_NOTICES.md。

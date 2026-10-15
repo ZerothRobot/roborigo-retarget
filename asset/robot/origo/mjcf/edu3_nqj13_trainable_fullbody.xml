@@ -31,8 +31,10 @@
     <mesh name="link_22" file="link_22.STL" />
   </asset>
   <worldbody>
-    <geom name="floor" type="plane" size="0 0 0.1" rgba="0.25 0.25 0.25 1" />
-    <body name="base_link">
+    <!-- 根 body 置于站立高度：零关节角（腿伸直）时足端接触球最低点恰好落在 z=0。
+         与 g1 的做法一致（g1 为 <body name="pelvis" pos="0 0 0.793">）。
+         本文件不包含地面几何，地面由消费方的场景提供。 -->
+    <body name="base_link" pos="0 0 0.368">
       <freejoint name="root" />
       <inertial pos="0.00760964037396047 -7.38329555537154E-06 0.0345123249482792" mass="1.53273656" fullinertia="0.000786271655 0.00105952822 0.000982087965 -4.62633328e-07 -8.19527123e-06 1.89974303e-07" />
       <geom name="base_link_visual_0" type="mesh" mesh="base_link" pos="0 0 0" euler="0 0 0" rgba="0.698039215686274 0.698039215686274 0.698039215686274 1" contype="0" conaffinity="0" group="2" density="0" />
@@ -131,7 +133,7 @@
             <geom name="left_arm_roll_link_visual_0" type="mesh" mesh="link_15" pos="0 0 0" euler="0 0 0" rgba="0.698039215686274 0.698039215686274 0.698039215686274 1" contype="0" conaffinity="0" group="2" density="0" />
             <geom type="box" size="0.02829935 0.0200076 0.03814005" name="left_arm_roll_link_collision_0" pos="-0.0143007 7.68062e-06 -0.0174421" euler="0 0 0" rgba="0.4 0.6 0.8 0.35" density="0" />
             <body name="left_arm_yaw_link" pos="-0.0118349542983585 0 -0.0555827532402544" euler="0 0 0">
-              <joint name="left_arm_yaw_joint" type="hinge" axis="0 0 1" range="-0.7854 0.7854" limited="true" damping="0.0306" frictionloss="0.146" armature="0.0067367" />
+              <joint name="left_arm_yaw_joint" type="hinge" axis="0 0 1" range="-1.5708 0.7854" limited="true" damping="0.0306" frictionloss="0.146" armature="0.0067367" />
               <inertial pos="-9.17340085932888E-05 0.00277475171521169 -0.0245142528441612" mass="0.284448018" fullinertia="0.000109915459 0.000123194077 0.000113866718 -3.27991652e-07 1.79297319e-07 1.33075453e-06" />
               <geom name="left_arm_yaw_link_visual_0" type="mesh" mesh="link_16" pos="0 0 0" euler="0 0 0" rgba="0.698039215686274 0.698039215686274 0.698039215686274 1" contype="0" conaffinity="0" group="2" density="0" />
               <geom type="box" size="0.0305238 0.028 0.052084" name="left_arm_yaw_link_collision_0" pos="0.00141296 0.00301127 -0.0470832" euler="0 0 0" rgba="0.4 0.6 0.8 0.35" density="0" />
@@ -155,7 +157,7 @@
             <geom name="right_arm_roll_link_visual_0" type="mesh" mesh="link_20" pos="0 0 0" euler="0 0 0" rgba="0.698039215686274 0.698039215686274 0.698039215686274 1" contype="0" conaffinity="0" group="2" density="0" />
             <geom type="box" size="0.02829935 0.0200076 0.03814005" name="right_arm_roll_link_collision_0" pos="-0.0143007 -7.71973e-06 -0.0174421" euler="0 0 0" rgba="0.4 0.6 0.8 0.35" density="0" />
             <body name="right_arm_yaw_link" pos="-0.0118350392180613 0 -0.0555828381598206" euler="0 0 0">
-              <joint name="right_arm_yaw_joint" type="hinge" axis="0 0 1" range="-0.7854 0.7854" limited="true" damping="0.0306" frictionloss="0.146" armature="0.0067367" />
+              <joint name="right_arm_yaw_joint" type="hinge" axis="0 0 1" range="-0.7854 1.5708" limited="true" damping="0.0306" frictionloss="0.146" armature="0.0067367" />
               <inertial pos="-9.16142884914359E-05 -0.0027747916751163 -0.0245142532530901" mass="0.284448018" fullinertia="0.000109915462 0.000123194086 0.000113866716 3.27968184e-07 1.79315086e-07 -1.33073352e-06" />
               <geom name="right_arm_yaw_link_visual_0" type="mesh" mesh="link_21" pos="0 0 0" euler="0 0 0" rgba="0.698039215686274 0.698039215686274 0.698039215686274 1" contype="0" conaffinity="0" group="2" density="0" />
               <geom type="box" size="0.0305238 0.028 0.052084" name="right_arm_yaw_link_collision_0" pos="0.00141305 -0.00301131 -0.0470832" euler="0 0 0" rgba="0.4 0.6 0.8 0.35" density="0" />

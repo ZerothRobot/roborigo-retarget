@@ -37,6 +37,15 @@
   6. 上游 `setup.py` 改写为本仓库的 `pyproject.toml`。
   7. 新增 `config/robot/origo.yaml`（草稿）与 `asset/robot/origo/`，均非上游内容。
   8. 修正 `bash/retarget_from_robot.sh` 中「Step 1 跑 smpl_replay」的注释笔误（实际调用 `robot_replay.py`）。
+  9. 修正 `scripts/smpl_replay.py::scale_keypoint_frame_displacements`：根节点首帧锚点的高度改为
+     按 `displacement_scale` 缩放（原先只缩放逐帧增量、保留源侧绝对高度），水平锚点不变。
+     该函数由 `robot_replay.py` 与 `smpl_replay.py` 共用。
+  10. `scripts/smpl_replay.py` 新增 `load_derived_body_centers_config` 与
+      `resolve_target_body_position`，使 `compute_robot_link_lengths` 支持目标侧的派生参考点
+      （两个 body 的中点，与源侧既有的 `DERIVED_BODY_CENTERS` 同一概念）；配置缺省时行为不变。
+  11. 新增 `tool/render_compare.py`（Origo 自行编写，非上游内容）：把多个目标机器人的重定向结果
+      并排离屏渲染成 MP4 / 抽帧拼图，供人工校验；上游仅有 `scripts/multi_robot_visualize.py`
+      的交互式窗口版本。
 - **⚠️ 使用限制**：在取得上游作者书面授权之前，本仓库**仅限内部使用**，不得对外发布、再分发或商用。
 
 ---

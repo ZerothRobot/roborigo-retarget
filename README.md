@@ -73,6 +73,8 @@ origo-retarget/
 ├── bash/
 │   ├── retarget_from_robot.sh    # 源机器人动作 → 目标机器人（一键）
 │   └── retarget_from_smplx.sh    # SMPL-X 人体动作 → 目标机器人（一键）
+├── tool/
+│   └── render_compare.py         # 多个目标机器人并排渲染成 MP4 / 抽帧拼图（人工校验）
 ├── asset/
 │   ├── robot/
 │   │   ├── g1_description/       # Unitree G1（源机器人）
@@ -172,6 +174,35 @@ python scripts/convert_bones_to_lafan1.py --input-csv dataset/bones_g1_origin/bo
 
 运行结束后，重定向好的机器人动作落在 `output_data/robot_motion/` 下。
 
+### 4）预览渲染（人工校验）
+
+`tool/render_compare.py` 把多个目标机器人的重定向结果并排渲染成 MP4 或抽帧拼图，
+用同一相机跟随、同一地面，便于逐帧对比（不打开交互式窗口）。渲染**只显示可视网格**：
+碰撞几何（box / capsule 等凸包代理）在合并场景时统一归入专用渲染组并整组关闭，
+避免盖住可视网格；需要时用 `--show-collision` 打开。需要额外依赖：
+
+```bash
+pip install -e ".[preview]"        # Pillow + imageio（含 imageio-ffmpeg）
+```
+
+```bash
+# 全片段 MP4：g1 在左、Origo 在右
+MUJOCO_GL=egl python tool/render_compare.py \
+    --motion dance1_subject2_from_g1 --robots g1 origo \
+    --out output_data/preview/g1_vs_origo.mp4
+
+# 上半身特写片段（f=1200~1800）
+MUJOCO_GL=egl python tool/render_compare.py --start 1200 --end 1800 \
+    --distance 2.8 --elevation -6 --lookat-z 0.5 --label \
+    --out output_data/preview/arms_closeup.mp4
+
+# 抽帧拼图 PNG
+MUJOCO_GL=egl python tool/render_compare.py --mode sheet --sheet-frames 8 \
+    --out output_data/preview/contact_sheet.png
+```
+
+无显示器时必须设置 `MUJOCO_GL=egl`（脚本按 EGL 离屏渲染）。
+
 ---
 
 ## 依赖
@@ -193,16 +224,63 @@ python scripts/convert_bones_to_lafan1.py --input-csv dataset/bones_g1_origin/bo
 - [x] `config/robot/origo.yaml` 草稿已端到端跑通：以 `dataset/bones_g1/` 的前 200 帧做冒烟测试，
       `robot_replay`（g1 → origo）+ `robot_retarget` 两阶段均成功，输出形状 `(201, 28)`、
       无 NaN、全程无关节越限。**注意：结构跑通 ≠ 姿态正确**
-- [ ] **校验 Origo 重定向的动作质量**：最需要复核的是 `key_frame_config` 的 `axis_map_cols`
-      （目前逐字沿用 g1，而 Origo 的 body 坐标系由 SolidWorks 导出时确定），
-      其次是 `ik_match_table` 的权重比例与 `contact_*` 阈值
+- [x] 全量片段回归（`dataset/lafan1_g1/dance1_subject2.csv`，3945 帧 / 30 fps，131 s）：
+      g1 与 Origo 两阶段均跑通，无 NaN、无关节越限；g1 与源动作逐体回环误差 0.8 ~ 3.8 cm，
+      IK 跟踪误差均值 g1 1.2 cm；Origo 首次跑通时为 6.8 cm（差在肩/臂），
+      经下方「手臂链骨架分解」与「`key_frame_config` 条目错位」两项修复后降至 **1.9 cm**，
+      与腿部（2.0 ~ 2.4 cm）相当
+- [x] **修复 Origo 全程悬空**：`scale_keypoint_frame_displacements` 原先只按 `leg_displacement_scale`
+      缩放根节点的逐帧增量、保留源侧绝对高度，Origo 因此沿用 g1 的骨盆高度（0.62 m，而其腿长仅
+      0.347 m），足底最低点全程 ≥ 0.17 m、中位数 0.26 m。改为同时缩放首帧高度锚点后，
+      g1 输出数值不变（最大差 1.2e-06），Origo 接触相足底中位数由 +0.26 m 降至 −0.03 m
+- [ ] **Origo 足底在接触相仍平均下陷约 2.6 cm**（p5 −0.07 m、最小 −0.11 m；g1 为 0 ± 0.01 m）。
+      两个独立来源：(a) `offset_keypoints_by_contact_height` 在目标侧解析不到接触参考关键点
+      （Origo 的 15 条关键点不含 `left_foot_end` / `left_toe` 等），回落到源空间接触点高度，
+      未计入 Origo 足端网格低于踝体的距离；(b) 接触锁定被跳过，踝 pitch 不受约束使足底倾覆
+- [x] **修复 Origo 手臂链的骨架分解（`robot_links`）**：源骨架的 `shoulder_mean`
+      （两肩中点）在 Origo 上不是一个 body，而肩带中心（左右 `arm_roll` 的中点 (0,0,0.244)）
+      才是源侧那两段的分界点。原先 `neck: [base_link, torso_link]`（0.0986 m）、
+      `left_shoulder: [torso_link, left_arm_roll_link]`（0.2221 m）与源侧
+      「骨盆→肩带（竖直 0.4221）」+「肩带→肩（横向 0.1406）」的分解方向错位，
+      骨架肩位落到 (0, 0.2221, 0.0986)，而机器人实际在 (0.023, 0.166, 0.245)，
+      肩位恒差 0.157 m。新增可选配置段 `derived_bodies`（把两个 body 的中点作为目标侧
+      参考点，与源侧 `DERIVED_BODY_CENTERS` 同一概念）后两段长度精确对上
+      （0.2455 / 0.1662），肩位残差降至 0.023 m（只剩模型本身的 x 偏移）
+- [x] **修正 `key_frame_config` 的条目错位与小臂 90° 约定差**：
+      ⚠️ 该段的键是**源骨架节点名**（`robot_replay.py` 用 `child_body` 查表），不是目标链名：
+      `left_arm` 影响关键点 `left_shoulder`（驱动 `left_arm_roll_link`，肩），
+      `left_fore_arm` 影响关键点 `left_arm`（驱动 `left_elbow_pitch_link`，小臂）。
+      上臂段两侧约定本就一致（长轴均为 −Z），不应加偏移；小臂段 g1 长轴 +X、Origo 长轴 −Z，
+      须在 `left_fore_arm` / `right_fore_arm` 补 `offset_deg_xyz: [0, -90, 0]`。
+      修正后肩/小臂姿态指令不再互相矛盾（联合姿态残差 53.5° → 12.4°），
+      指令小臂方向与 g1 的偏差 93.7° → 17.2°（残差为模型自身的 14° 静态倾角）
+- [x] **手臂重定向质量（上两项叠加后实测）**：IK 均值 0.0794 → **0.0192 m**；
+      左肩位置误差 0.1442 → **0.0115 m**、左肘 0.1630 → **0.0290 m**；
+      左小臂世界方向与 g1 的偏差 71.3° → **16.5°**；
+      肩姿态跟踪误差 41.2° → **7.8°**、小臂 75.8° → **14.0°**。
+      腿部与 g1 输出不受影响（g1 逐位不变）
+- [ ] **校验 Origo 重定向的动作质量**：`key_frame_config` 的 `axis_map_cols`
+      （除 `left_fore_arm` / `right_fore_arm` 的偏移外仍逐字沿用 g1，而 Origo 的 body
+      坐标系由 SolidWorks 导出时确定），其次是 `ik_match_table` 的权重比例
+      （左肩 30 / 左肘 10 与 `contact_*` 阈值）
+- [ ] **`joints_limit_offset_degrees` 的肘部抬升待复核**：`elbow_pitch_joint: [20, 0]`
+      沿用 g1（g1 肘零位已屈曲，抬下限是为了留余量）；Origo 肘零位是伸直的，
+      该偏移等于砍掉 20° 行程。实测去掉后肘姿态跟踪误差 81.5° → 66.8°，
+      位置误差基本不变，故未随本次改动调整，留待与权重一起重标定
 - [ ] **恢复足端防滑（接触锁定）**：Origo 只有 2 个踝部 body，而 `setup_contact_targets`
       要求与源侧 6 个接触点一一对应，因此运行时自动跳过（会打印 `[contact target] skip`）；
       需要给 Origo 的 MJCF 补 toe/heel site，或改上游实现按语义配对
 - [ ] SMPL-X 路线尚未验证（需先自行下载 `asset/smplx/` 模型才能执行 `retarget_from_smplx.sh`）
-- [ ] **对照 Origo 手臂 yaw 限位**：`asset/robot/origo/` 副本仍是旧的对称 `±0.7854`，
-      权威值为左 `-1.5708 ~ 0.7854` / 右 `-0.7854 ~ 1.5708`；
-      是否回改本地副本由本仓库决定
+- [x] **本地资产副本与 `origo-description` 对齐（世界放置与场景几何）**：
+      `asset/robot/origo/mjcf/edu3_nqj13_trainable_fullbody.xml` 的根 body 改为
+      `pos="0 0 0.368"`（默认位形足底落在 `z=0`），并移除 worldbody 中的 `floor` 平面
+      （地面由 `multi_robot_visualize` 自行提供）。重跑后 g1 输出逐位不变、
+      Origo 输出最大差 0.5°（关节）/ 0.2 mm（根位置），足底接触相中位高度不变
+- [x] **对照 Origo 手臂 yaw 限位**：`asset/robot/origo/` 副本原为旧的对称 `±0.7854`，
+      已改为权威值 左 `-1.5708 ~ 0.7854` / 右 `-0.7854 ~ 1.5708`（URDF / MJCF / 生成器 /
+      `asset_manifest.json` 的 `limits` / USD 五处同步）。
+      重跑后左 yaw 不再被旧下界卡住（关节角由钉在 `-0.785` 变为可用到 `-1.571`），
+      左小臂世界方向与 g1 的一致性由 39.1° 改善到 37.8°，IK 位置残差不变（0.0794 m）
 - [ ] 标注本地资产副本所依据的 `origo-description` 版本
 - [ ] 统一重定向配置格式，避免多套格式并存
 - [ ] 动作数据版本化（与训练仓库共享同一份）

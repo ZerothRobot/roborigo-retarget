@@ -46,6 +46,20 @@ knee_angle_offset_degrees: 15.0
 #   -> ankle_pitch -> ankle_roll，因此骨盆用 base_link、髋用 thigh_roll_link
 #   与 g1 的「跳过髋 pitch/yaw、以 roll 为髋关节参考」保持一致。
 # -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+# derived_bodies：目标侧的派生参考体（可选）
+#
+# 源骨架的 shoulder_mean 节点（两肩中点）在 Origo 上不是一个 body：Origo 的
+# 手臂链接在腰部的 torso_link 上，肩带中心只是左右肩 roll 体之间的一个点。
+# 骨架缩放按「语义链」逐段取目标模型的对应段长，若把 neck 取成 base_link->torso_link
+# （腰段 0.0986 m）、shoulder 取成 torso_link->left_arm_roll_link（0.2221 m），
+# 会与源侧「骨盆->肩带（竖直）」+「肩带->肩（横向）」的分解方向错位：
+# 骨架的肩会落到 (0, 0.2221, 0.0986)，而机器人实际在 (0.0229, 0.1662, 0.2445)，
+# 肩位恒差约 0.16 m。这里把肩带中心显式定义出来，两段即可与源侧一一对应。
+# -----------------------------------------------------------------------------
+derived_bodies:
+  shoulder_mean: [left_arm_roll_link, right_arm_roll_link]
+
 robot_links:
   left_hip: [base_link, left_thigh_roll_link]
   left_thigh: [left_thigh_roll_link, left_knee_link]
@@ -55,24 +69,24 @@ robot_links:
   right_thigh: [right_thigh_roll_link, right_knee_link]
   right_calf: [right_knee_link, right_ankle_roll_link]
 
-  # g1 用 [hips_sphere, neck_sphere] 表示「骨盆 -> 颈」，Origo 上对应的可动段
-  # 只有 base_link -> torso_link（1 个腰 yaw 关节），故 neck 映射到躯干。
-  neck: [base_link, torso_link]
-  # ⚠️【待确认】Origo 没有 head / neck body，也没有颈关节。
-  # 这里把 head 折叠到 torso_link（机器人侧长度为 0），配合 ik_match_table 中
+  # 骨盆 -> 肩带中心（对应 g1 的 [hips_sphere, neck_sphere]）。
+  # 源侧该段是竖直的「骨盆 -> 肩带」；肩带中心见上方 derived_bodies。
+  neck: [base_link, shoulder_mean]
+  # ⚠️ Origo 没有 head / neck body，也没有颈关节。
+  # 这里把 head 折叠到 shoulder_mean（机器人侧长度为 0），配合 ik_match_table 中
   # head 的权重 (0, 0)，等于「不约束头部」。头/颈姿态因此不被跟踪。
-  head: [torso_link, torso_link]
+  head: [shoulder_mean, shoulder_mean]
 
-  # g1: left_shoulder = [neck_sphere, left_shoulder_roll_link]
+  # 肩带中心 -> 肩（对应 g1 的 [neck_sphere, left_shoulder_roll_link]，源侧为横向）。
   # Origo 手臂链是 arm_pitch -> arm_roll -> arm_yaw -> elbow_pitch，
   # 与腿同理取 arm_roll_link 作为「肩」参考体。
-  left_shoulder: [torso_link, left_arm_roll_link]
+  left_shoulder: [shoulder_mean, left_arm_roll_link]
   left_arm: [left_arm_roll_link, left_elbow_pitch_link]
-  # ⚠️【待确认】Origo 没有前臂/手部（肘之后就是末端），这条链长度为 0，
+  # ⚠️ Origo 没有前臂/手部（肘之后就是末端），这条链长度为 0，
   # 即 fore_arm 关键点会与肘重合；ik_match_table 中该点权重为 (0, 0)，不参与 IK。
   left_fore_arm: [left_elbow_pitch_link, left_elbow_pitch_link]
 
-  right_shoulder: [torso_link, right_arm_roll_link]
+  right_shoulder: [shoulder_mean, right_arm_roll_link]
   right_arm: [right_arm_roll_link, right_elbow_pitch_link]
   right_fore_arm: [right_elbow_pitch_link, right_elbow_pitch_link]
 
@@ -193,14 +207,25 @@ key_frame_config:
       x: [0.0, 0.0, 1.0]
       y: [1.0, 0.0, 0.0]
       z: [0.0, 1.0, 0.0]
+  # ⚠️ 键名是「源骨架节点名」（robot_replay.py 用 child_body 查本段），不是目标链名：
+  #    left_arm      -> 影响关键点 left_shoulder（驱动 left_arm_roll_link，肩）
+  #    left_fore_arm -> 影响关键点 left_arm（驱动 left_elbow_pitch_link，小臂）
+  #    left_hand     -> 影响关键点 left_fore_arm（本仓库权重 0，未参与 IK）
   left_arm:
+    # 上臂段：g1 的 left_shoulder_roll_link 与 Origo 的 left_arm_roll_link 零位 world 旋转
+    # 均为单位阵，肢段长轴同为 -Z，约定一致，不需要偏移。
     offset_deg_xyz: [0.0, 0.0, 0.0]
     axis_map_cols:
       x: [0.0, 0.0, 1.0]
       y: [0.0, 1.0, 0.0]
       z: [-1.0, 0.0, 0.0]
   left_fore_arm:
-    offset_deg_xyz: [0.0, 0.0, 0.0]
+    # 小臂段：g1 的 left_elbow_link 零位 world 旋转为单位阵、网格长轴为 +X（朝前）；
+    # Origo 的 left_elbow_pitch_link 零位 world 旋转同样为单位阵，但网格长轴为 -Z（朝下），
+    # 即肘关节零位已屈曲 90°。故须绕 y 补 -90°，使两者的小臂朝向一致。
+    # 实测：未补时指令小臂方向与 g1 实际相差 93.7°，补后为 17.2°
+    # （残差来自 Origo 小臂网格本身相对 -Z 的 14° 静态倾角）。
+    offset_deg_xyz: [0.0, -90.0, 0.0]
     axis_map_cols:
       x: [1.0, 0.0, 0.0]
       y: [0.0, 1.0, 0.0]
@@ -212,13 +237,15 @@ key_frame_config:
       y: [0.0, 1.0, 0.0]
       z: [0.0, 0.0, 1.0]
   right_arm:
+    # 同 left_arm：右上臂段两侧约定一致（长轴 -Z），不补偏移。
     offset_deg_xyz: [0.0, 0.0, 0.0]
     axis_map_cols:
       x: [0.0, 0.0, 1.0]
       y: [0.0, -1.0, 0.0]
       z: [1.0, 0.0, 0.0]
   right_fore_arm:
-    offset_deg_xyz: [0.0, 0.0, 0.0]
+    # 同 left_fore_arm：g1 右小臂长轴 +X、Origo 右小臂长轴 -Z，补 -90°。
+    offset_deg_xyz: [0.0, -90.0, 0.0]
     axis_map_cols:
       x: [-1.0, 0.0, 0.0]
       y: [0.0, -1.0, 0.0]
@@ -239,13 +266,18 @@ key_frame_config:
 # =============================================================================
 # DRAFT TODO（本文件尚未验证通过的清单）
 #
-# 1. [最重要] key_frame_config 的 axis_map_cols 仍是 g1 的取值，需按 Origo
-#    URDF/MJCF 中各 link 的 rpy 重新推算并逐条验证。
+# 1. [最重要] key_frame_config：小臂的 90° 零位差已按零位实测补齐
+#    （left_fore_arm / right_fore_arm 的 offset_deg_xyz，见上文注释）；
+#    其余条目仍逐字沿用 g1 的 axis_map_cols，需按 Origo URDF/MJCF 中各 link 的
+#    rpy 继续逐条验证。
 # 2. contact_links 只有 2 条 → 上游的接触锁定会自动跳过，足端防滑缺失；
 #    需要给 Origo MJCF 补 toe/heel site 或改上游按语义配对。
-# 3. ik_match_table 的权重比例、joints_limit_offset_degrees 的膝关节抬升、
+# 3. ik_match_table 的权重比例、joints_limit_offset_degrees 的膝关节与肘关节抬升、
 #    contact_* 阈值都沿用 g1，需要按 Origo 的实际体型与 ROM 重标定。
-# 4. head / fore_arm 两条链在 Origo 上长度为 0（被折叠到 torso/肘），
+#    其中 elbow_pitch_joint 的 [20, 0] 需重点复核：g1 的肘零位已屈曲，抬下限是为留余量；
+#    Origo 的肘零位是伸直的，该偏移等于砍掉 20° 行程（实测去掉后肘姿态跟踪误差
+#    81.5° → 66.8°，位置误差基本不变）。
+# 4. head / fore_arm 两条链在 Origo 上长度为 0（被折叠到 shoulder_mean / 肘），
 #    头部与前臂姿态不被跟踪，这是有意的取舍，需要确认是否可接受。
 # 5. 双臂只有 4 自由度且无腕部，手部接触（上游的 left_hand/right_hand 接触点）
 #    在 Origo 上没有对应体，抓取类动作的表现需要单独评估。

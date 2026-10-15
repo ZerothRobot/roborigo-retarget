@@ -146,6 +146,20 @@ def main() -> None:
         cr = vec(motors[name].attrib["ctrlrange"])
         if max(abs(cr[0]+effort), abs(cr[1]-effort)) > 1e-8: errors.append(f"MJCF effort mismatch: {name}")
 
+    # 世界放置与场景几何：根 body 必须置于站立高度，worldbody 不得携带地面等场景几何。
+    mj_world = mj.find("worldbody")
+    root_bodies = mj_world.findall("body")
+    expected_root_pos = f"0 0 {build_contract.fmt(build_contract.ROOT_STAND_HEIGHT)}"
+    if not root_bodies or root_bodies[0].attrib.get("name") != build_contract.ROOT_LINK_NAME:
+        errors.append("MJCF root body missing or misnamed")
+    elif not close_vec(root_bodies[0].attrib.get("pos", "0 0 0"), expected_root_pos, 1e-9):
+        errors.append(f"MJCF root body placement mismatch: {root_bodies[0].attrib.get('pos')} != {expected_root_pos}")
+    scene_geoms = [g.attrib.get("name", "?") for g in mj_world.findall("geom")]
+    if scene_geoms:
+        errors.append(f"MJCF worldbody must not carry scene geoms: {scene_geoms}")
+    for stale in list(mj_world.findall("light")) + list(mj_world.findall("camera")):
+        errors.append(f"MJCF worldbody must not carry scene {stale.tag}")
+
     source_mesh_dir = args.raw.parent.parent / "meshes"
     expected_meshes = {Path(x.attrib["filename"]).name for x in raw.findall(".//visual//mesh")}
     packaged_meshes = {p.name for p in (args.package / "meshes").glob("*.STL")}

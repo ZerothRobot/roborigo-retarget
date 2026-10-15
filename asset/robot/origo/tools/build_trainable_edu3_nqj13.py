@@ -64,11 +64,11 @@ LIMITS = {
     "torso_joint": (-0.7854, 0.7854, 20.0, 24.0),
     "left_arm_pitch_joint": (-2.3562, 0.7854, 10.0, 24.0),
     "left_arm_roll_joint": (0.0, 2.3562, 10.0, 24.0),
-    "left_arm_yaw_joint": (-0.7854, 0.7854, 10.0, 24.0),
+    "left_arm_yaw_joint": (-1.5708, 0.7854, 10.0, 24.0),
     "left_elbow_pitch_joint": (0.0, 1.5708, 10.0, 24.0),
     "right_arm_pitch_joint": (-0.7854, 2.3562, 10.0, 24.0),
     "right_arm_roll_joint": (-2.3562, 0.0, 10.0, 24.0),
-    "right_arm_yaw_joint": (-0.7854, 0.7854, 10.0, 24.0),
+    "right_arm_yaw_joint": (-0.7854, 1.5708, 10.0, 24.0),
     "right_elbow_pitch_joint": (-1.5708, 0.0, 10.0, 24.0),
 }
 
@@ -91,6 +91,12 @@ AXIS_OVERRIDES = {
     "joint_16": "0 0 1",
     "joint_17": "0 -1 0",
 }
+
+# 根 body 的世界放置：零关节角（腿伸直）时整机最低点（左右踝接触球）相对基座为
+# -0.368019 m，故根 body 置于 0.368 m 时默认位形足底恰好落在 z=0，与 g1 的
+# <body name="pelvis" pos="0 0 0.793"> 采用同一约定。
+ROOT_LINK_NAME = "base_link"
+ROOT_STAND_HEIGHT = 0.368
 
 
 def sha256(path: Path) -> str:
@@ -188,7 +194,6 @@ def make_mjcf(urdf: ET.Element, out_path: Path) -> None:
     for joint in urdf.findall("joint"):
         children.setdefault(joint.find("parent").attrib["link"], []).append(joint)
     world = ET.SubElement(model, "worldbody")
-    ET.SubElement(world, "geom", name="floor", type="plane", size="0 0 0.1", rgba="0.25 0.25 0.25 1")
 
     def add_link(parent_xml: ET.Element, link_name: str, via_joint: ET.Element | None = None) -> None:
         attrs = {"name": link_name}
@@ -196,6 +201,8 @@ def make_mjcf(urdf: ET.Element, out_path: Path) -> None:
             origin = via_joint.find("origin")
             attrs["pos"] = origin.attrib.get("xyz", "0 0 0")
             attrs["euler"] = origin.attrib.get("rpy", "0 0 0")
+        elif link_name == ROOT_LINK_NAME:
+            attrs["pos"] = f"0 0 {fmt(ROOT_STAND_HEIGHT)}"
         body = ET.SubElement(parent_xml, "body", **attrs)
         if via_joint is None:
             ET.SubElement(body, "freejoint", name="root")

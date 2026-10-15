@@ -2,8 +2,8 @@
   "asset": "edu3_nqj13_trainable_fullbody",
   "source_raw_urdf": "(内部 SolidWorks 导出，路径不入库；见 source_raw_sha256)",
   "source_raw_sha256": "e3a444c38e1a975d5fdf66d5121eab74b7e5858da714aff48965aecdfe0439e9",
-  "urdf_sha256": "f989ed31778c14587c43491b52b9f427a05ca268ddc53d77beb91589a168c0f0",
-  "mjcf_sha256": "27bcafacf9b713f88ca81e887d6d31f6fff25bfc0b5754445643775b91347853",
+  "urdf_sha256": "e9042a1fd76705496829f266762c24b10954aa47844caaf4bfc94143c579986c",
+  "mjcf_sha256": "8084e35ffb4ccef65fdc49aa2758fd923f545341d052a756d62b9ffe3dca1236",
   "links": 22,
   "joints": 21,
   "mass_kg": 9.2699999944,
@@ -145,7 +145,7 @@
       "viscous_damping_nm_s_per_rad": 0.0306
     },
     "left_arm_yaw_joint": {
-      "lower": -0.7854,
+      "lower": -1.5708,
       "upper": 0.7854,
       "effort": 10.0,
       "velocity": 24.0,
@@ -182,7 +182,7 @@
     },
     "right_arm_yaw_joint": {
       "lower": -0.7854,
-      "upper": 0.7854,
+      "upper": 1.5708,
       "effort": 10.0,
       "velocity": 24.0,
       "armature": 0.0067367,

@@ -447,6 +447,32 @@ def load_robot_links_config(config_path: Path) -> dict[str, tuple[str, str]]:
 	return load_link_pairs_config(config_path, "robot_links")
 
 
+def load_derived_body_centers_config(config_path: Path) -> dict[str, tuple[str, str]]:
+	"""读取目标配置中可选的 ``derived_bodies`` 段：名字 -> 两个 body 名。
+
+	用于表达源骨架中存在对应节点、但目标模型上并不是一个 body 的参考点
+	（例如肩带中心 = 左右肩 pitch 的中点）。缺省为空，不影响既有配置。
+	"""
+	if not config_path.exists():
+		raise FileNotFoundError(f"Config file not found: {config_path}")
+	with config_path.open("r", encoding="utf-8") as f:
+		config = yaml.safe_load(f) or {}
+	value = config.get("derived_bodies")
+	if value is None:
+		return {}
+	if not isinstance(value, dict):
+		raise ValueError(f"'derived_bodies' must be a mapping in: {config_path}")
+
+	derived: dict[str, tuple[str, str]] = {}
+	for name, pair in value.items():
+		if not isinstance(pair, (list, tuple)) or len(pair) != 2:
+			raise ValueError(
+				f"'derived_bodies.{name}' must be a pair of body names in: {config_path}"
+			)
+		derived[str(name).strip()] = (str(pair[0]).strip(), str(pair[1]).strip())
+	return derived
+
+
 def load_skeleton_links_config(config_path: Path) -> dict[str, tuple[str, str]]:
 	return load_link_pairs_config(config_path, "skeleton_links")
 
@@ -749,11 +775,31 @@ def load_key_frame_config(
 	return offset_map, axis_map
 
 
+def resolve_target_body_position(
+	model: mujoco.MjModel,
+	data: mujoco.MjData,
+	body_name: str,
+	derived_centers: dict[str, tuple[str, str]],
+) -> np.ndarray:
+	"""按名取目标模型中的 body 位置；名字命中 ``derived_centers`` 时取两 body 的中点。"""
+	if body_name in derived_centers:
+		left_name, right_name = derived_centers[body_name]
+		return 0.5 * (
+			resolve_target_body_position(model, data, left_name, derived_centers)
+			+ resolve_target_body_position(model, data, right_name, derived_centers)
+		)
+	body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, body_name)
+	if body_id < 0:
+		raise ValueError(f"Missing robot body in MJCF: {body_name}")
+	return data.xpos[body_id]
+
+
 def compute_robot_link_lengths(
 	config_path: Path,
 	robot_mjcf_path: Path,
 ) -> dict[str, float]:
 	robot_links = load_robot_links_config(config_path)
+	derived_centers = load_derived_body_centers_config(config_path)
 	if not robot_mjcf_path.exists():
 		raise FileNotFoundError(f"Robot MJCF file not found: {robot_mjcf_path}")
 
@@ -763,15 +809,9 @@ def compute_robot_link_lengths(
 
 	link_lengths: dict[str, float] = {}
 	for link_name, (start_body, end_body) in robot_links.items():
-		start_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, start_body)
-		if start_body_id < 0:
-			raise ValueError(f"Missing robot body in MJCF: {start_body}")
-		end_body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, end_body)
-		if end_body_id < 0:
-			raise ValueError(f"Missing robot body in MJCF: {end_body}")
+		start_pos = resolve_target_body_position(model, data, start_body, derived_centers)
+		end_pos = resolve_target_body_position(model, data, end_body, derived_centers)
 
-		start_pos = data.xpos[start_body_id]
-		end_pos = data.xpos[end_body_id]
 		link_lengths[link_name] = float(np.linalg.norm(end_pos - start_pos))
 
 	return link_lengths
@@ -1208,6 +1248,13 @@ def scale_keypoint_frame_displacements(
 	root_frame_deltas = np.diff(root_positions, axis=0)
 	scaled_root_positions = np.empty_like(root_positions, dtype=np.float32)
 	scaled_root_positions[0] = root_positions[0]
+	# The root's height above the ground belongs to the body scale as well: the
+	# first-frame anchor must be scaled by displacement_scale too, so that the
+	# whole trajectory becomes displacement_scale * source height. Keeping the
+	# source height while scaling the limb displacements leaves a shorter target
+	# robot with the source pelvis height, and its feet never reach the ground.
+	# The horizontal anchor is left unscaled so the motion keeps its world X/Y.
+	scaled_root_positions[0, 2] = displacement_scale * root_positions[0, 2]
 	scaled_root_positions[1:] = scaled_root_positions[0:1] + np.cumsum(
 		(displacement_scale * root_frame_deltas).astype(np.float32),
 		axis=0,
