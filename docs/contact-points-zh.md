@@ -126,6 +126,24 @@ x = −0.0677）与 `_collision_2`（足尖，x = +0.0823）；球心 z = −0.0
     上的均值，沿用 `_build_contact_mean_positions` 的分段均值实现。
 - 单接触名单 body 的情形与上游完全等价，保证 g1 输出不变。
 
+### 4.4 修复前输出的复现
+
+`contact_points` 缺省时，追加接触关键点与接触锁定都走上游原路径，因此把
+`config/robot/origo.yaml` 换成提交 `e3eae8a` 的版本（即 `contact_points` 之前的版本）
+重跑 `robot_replay` + `robot_retarget`，即可复现修复前的关节轨迹：
+
+```bash
+git show e3eae8a:config/robot/origo.yaml > /tmp/origo_before_fix.yaml
+# 把该文件放回 config/robot/origo.yaml（或另存同名字后覆盖）后重跑两阶段
+```
+
+修复前的关节轨迹 CSV 已备份，用于生成前后对照视频：
+`output_data/robot_motion/dance1_subject2_before_fix_from_g1_origo.csv`（md5 `aa91fba0…`）、
+`output_data/robot_motion/Form_1_stageii_before_fix_origo.csv`（md5 `e656c254…`）。
+对照视频见 `output_data/preview/before_after/`，其中
+`feet_closeup_before_vs_after.mp4` 为贴地机位（左：修复前、右：修复后），
+可直接看出修复前足底陷入地面、修复后足底落在网格上。
+
 ---
 
 ## 5. 验证
