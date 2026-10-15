@@ -1,0 +1,158 @@
+# 目标侧接触点（contact_points）设计
+
+本文件由 Origo 编写，记录本仓库对上游 `ccrpRepo/robot_retargeter` 的一处改动设计，
+对应 `THIRD_PARTY_NOTICES.md` 第 1 节「本仓库所做的修改」的新增条目。
+
+---
+
+## 1. 问题
+
+Origo 在接触相足底平均下陷约 2 cm（g1 为 0.6 ~ 0.9 cm）。实测分解
+（`dataset/lafan1_g1/dance1_subject2.csv` → Origo，5314 个接触帧）：
+
+| 量 | 实测值 |
+|---|---|
+| 接触相足底最低点均值 | −0.0197 m |
+| 接触相踝关键点（`left_calf` / `right_calf`）目标高度均值 | +0.0197 m |
+| 平放时踝体原点距足底 | 0.0429 m |
+| 接触相踝体相对目标的竖直残差均值 | +0.0138 m |
+| 踝体竖直残差与足底高度相关系数 | 0.83 |
+
+即：接触相踝关键点的目标高度本应为 0.0429 m，实际只有 0.0197 m，缺口 0.023 m 直接
+表现为足底下陷；IK 竖直残差 +0.0138 m 反向补偿了一部分。**下陷主要来自目标高度偏低，
+不是 IK 跟踪误差。**
+
+### 根因
+
+`offset_keypoints_by_contact_height` 把「最低的接触参考点」对齐到 `z = 0`。参考点按
+`contact_names` 在关键点里查名解析（`resolve_contact_height_reference_indices`，候选名
+为 `left_foot_end` 与 `left_foot_end_link`）：
+
+- **g1**：`append_target_contact_keypoints` 依据 `contact_links` 里的
+  `left_foot_end_link` 等 body 追加同名关键点，能够解析成功，参考点是 g1 自己的足端 body，
+  位置与足底相差 0.006 m（g1 足端 body 原点在零位比足底网格最低点高 0.0061 m），
+  因此 g1 足底稳定在 −0.006 m。
+- **Origo**：既没有 `left_foot_end` / `left_toe` body，`contact_links` 又只有两个踝体
+  （`left_ankle_roll_link` / `right_ankle_roll_link`），追加关键点时找不到目标 body 而跳过。
+  解析失败后回落到 `contact_positions`（**源空间**的 g1 足端位置，约 0.006 m），
+  于是偏移量几乎为 0，Origo 关键点的绝对高度（由 `scale_keypoint_frame_displacements`
+  的首帧高度锚点缩放决定）未被修正，残留 0.023 m 的缺口。
+
+### 次生问题
+
+`robot_retarget.py::setup_contact_targets` 要求
+`len(contact_links) == len(contact_names)`，源侧 `contact_names` 固定 6 条
+（`left_foot_end`、`left_toe`、`right_foot_end`、`right_toe`、`left_hand`、`right_hand`），
+Origo 只能给出 2 条，接触锁定（足端防滑）被整段跳过并打印 `[contact target] skip`。
+
+---
+
+## 2. 目标
+
+1. 让目标机器人能够声明「源接触名 → 目标侧接触点」，无需为目标机器人新增 body；
+2. `offset_keypoints_by_contact_height` 对 Origo 解析到**机器人空间**的足底点，
+   使接触相足底最低点落在 0 附近（目标：与 g1 同量级，即 |均值| ≤ 0.01 m）；
+3. 接触锁定按语义配对启用：多个源接触名可以指向同一个目标 body，**不产生互相冲突的
+   同一 body 多重任务**；
+4. g1 的输出逐位不变；Origo 的 IK 位置残差不劣化。
+
+---
+
+## 3. 配置格式
+
+`config/robot/<robot>.yaml` 新增可选段 `contact_points`，本仓库当前的实际取值（`origo.yaml`）：
+
+```yaml
+contact_points:
+  left_foot_end:  {geom: left_ankle_roll_link_collision_0}
+  left_toe:       {geom: left_ankle_roll_link_collision_2}
+  right_foot_end: {geom: right_ankle_roll_link_collision_0}
+  right_toe:      {geom: right_ankle_roll_link_collision_2}
+```
+
+字段语义：
+
+| 键 | 含义 |
+|---|---|
+| 顶层键 | **源接触名**（`config/skeleton/skeleton.yaml` 或源机器人 `contact_links` 的规范化名） |
+| `geom` | 目标机器人 MJCF 里的**球体** geom 名，接触点取该球的最低点（球心沿 geom 姿态减去半径） |
+| `body` | 备选写法：目标机器人上承载该接触点的 body |
+| `local_offset` | 备选写法：接触点在 `body` 坐标系下的位置（米） |
+
+`geom` 与 `body` + `local_offset` 二选一。
+
+约束与优先级：
+
+- `contact_points` 存在时，其条目优先于 `contact_links` 的同名接触；
+  `contact_links` 继续用于「一个 contact name 对应一个独立 body」的既有情形（g1）。
+- 未在 `contact_points` / `contact_links` 中出现的接触名不参与追加关键点与接触锁定，
+  行为与上游一致（回落到源空间接触高度）。Origo 的手部接触即属此类。
+- 多个接触名可以指向同一个 `body`（Origo 的 4 个足部接触点 → 2 个踝体）。
+- 接触点与锚点 body 之间须为刚性连接（同一 body 或固定关节子体），
+  否则报错；Origo 直接挂在踝体（即锚点）上，为恒等变换。
+
+Origo 用 4 个踝体碰撞球的最低点表达足底：`left_ankle_roll_link_collision_0`（足跟，
+x = −0.0677）与 `_collision_2`（足尖，x = +0.0823）；球心 z = −0.03287、半径 0.01，
+故最低点 z = −0.04287，与可视化网格最低点（零位 z = 0）一致。接触点只用于
+「接触相最低点对齐」（只用 z）与接触锁定（用 body 位置），其 x / y 取值不影响结果。
+
+---
+
+## 4. 代码改动
+
+### 4.1 `scripts/smpl_replay.py`
+
+- 新增 `load_contact_points_config(config_path) -> dict[str, tuple[str, np.ndarray]]`：
+  读取 `contact_points`，把 `{body, local_offset}` / `{geom}` 统一解析成
+  `接触名 -> (目标 body, body 系局部偏移)`；`geom` 写法按球体最低点换算。
+- 新增 `compute_contact_point_local_offset(...)`（供 `append_robot_foot_keypoints` 复用）。
+- `append_robot_foot_keypoints`：接触名按 `contact_points` 优先解析；解析到的目标 body
+  允许与锚点 body 相同（Origo 的踝体即锚点），此时直接使用局部偏移而不调用
+  `compute_robot_body_local_offset`。追加的关键点命名为**规范化的源接触名**
+  （`left_foot_end` 等），使 `resolve_contact_height_reference_indices` 能按首个候选名命中。
+
+### 4.2 `scripts/robot_replay.py`
+
+- 同样在 `append_target_contact_keypoints` 中接入 `contact_points`（复用 4.1 的辅助函数）。
+
+### 4.3 `scripts/robot_retarget.py`
+
+- `setup_contact_targets` 改为**按目标 body 分组**：
+  - 分组来源：`contact_points`（若存在）给出「接触名 → body」；否则沿用
+    「`contact_links` 与 `contact_names` 等长逐一配对」的既有逻辑；
+  - 每个目标 body 只建一个 `FrameTask`；
+  - 该 body 的接触状态 = 映射到它的全部接触名的**逻辑或**；
+  - 锁定位置 = 该 body 对应关键点（`_resolve_body_source_keypoint`）在**并集接触区间**
+    上的均值，沿用 `_build_contact_mean_positions` 的分段均值实现。
+- 单接触名单 body 的情形与上游完全等价，保证 g1 输出不变。
+
+---
+
+## 5. 验证
+
+工具：`tool/motion_metrics.py`（本仓库新写的定量校验工具）。
+
+口径：
+
+| 指标 | 定义 |
+|---|---|
+| 足底最低点 | 该脚全部非碰撞可视 geom 的世界系最低 z（mesh 精确求顶点，球/胶囊/圆柱/盒解析求最低点） |
+| 接触相 | 关键点 pkl 的 `contact_states`，`left_foot_end` 或 `left_toe` 为真即该脚接触 |
+| IK 位置残差 | `ik_match_table` 中位置权重非零的 body 与关键点目标位置之差的均值 |
+
+验收结果（接触相足底最低点均值）：
+
+| 片段 | 机器人 | 改动前 | 改动后 |
+|---|---|---|---|
+| `dance1_subject2`（robot 路线，g1 → Origo） | g1 | −0.0062 / −0.0090 m | 逐位不变 |
+| 同上 | Origo | −0.0176 / −0.0216 m | **+0.0062 / +0.0026 m** |
+| `Form_1_stageii`（SMPL-X 路线） | Origo | −0.0147 / −0.0096 m | **+0.0041 / +0.0067 m** |
+
+其余验收项：
+
+1. Origo IK 位置残差未劣化：robot 路线 0.0212 → 0.0211 m，
+   SMPL-X 路线 0.0214 → 0.0203 m；
+2. g1 的 `dance1_subject2_from_g1_g1.csv` 与改动前逐字节一致（md5 相同）；
+3. 两条路线均无 NaN、无关节越限；
+4. `tool/render_compare.py` 渲染复核接触相无可见穿地
+   （`output_data/preview/origo_foot_check.png`、`form1_smplx_sheet.png`）。

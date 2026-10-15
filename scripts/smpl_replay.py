@@ -597,6 +597,104 @@ def canonicalize_contact_name(body_name: str) -> str:
 	return body_name
 
 
+def load_contact_points_config(
+	config_path: Path,
+	robot_mjcf_path: Path | None = None,
+) -> dict[str, tuple[str, np.ndarray]]:
+	"""读取机器人配置里的可选 contact_points 段（本仓库新增，非上游内容）。
+
+	返回「源接触名 -> (目标 body, body 系接触点偏移)」。支持两种写法：
+
+	* ``{body: <body 名>, local_offset: [x, y, z]}``：直接在 body 坐标系下给出接触点；
+	* ``{geom: <球体 geom 名>}``：接触点取该球体最低点（球心减半径），body 由 geom 反查。
+
+	未声明该段时返回空字典，此时追加接触关键点与接触锁定的行为与上游一致。
+	"""
+	if not config_path.exists():
+		raise FileNotFoundError(f"Config file not found: {config_path}")
+	with config_path.open("r", encoding="utf-8") as f:
+		config = yaml.safe_load(f) or {}
+	value = config.get("contact_points")
+	if value is None:
+		return {}
+	if not isinstance(value, dict) or not value:
+		raise ValueError(f"'contact_points' must be a non-empty mapping in: {config_path}")
+
+	model = None
+	contact_points: dict[str, tuple[str, np.ndarray]] = {}
+	for contact_name, spec in value.items():
+		if not isinstance(spec, dict):
+			raise ValueError(f"contact_points['{contact_name}'] must be a mapping in: {config_path}")
+
+		if "geom" in spec:
+			if robot_mjcf_path is None:
+				raise ValueError(
+					f"contact_points['{contact_name}'] uses 'geom' but no robot MJCF path was given"
+				)
+			if model is None:
+				if not robot_mjcf_path.exists():
+					raise FileNotFoundError(f"Robot MJCF file not found: {robot_mjcf_path}")
+				model = mujoco.MjModel.from_xml_path(str(robot_mjcf_path))
+			geom_name = str(spec["geom"])
+			geom_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_GEOM, geom_name)
+			if geom_id < 0:
+				raise ValueError(f"Missing contact geom in MJCF: {geom_name}")
+			if model.geom_type[geom_id] != mujoco.mjtGeom.mjGEOM_SPHERE:
+				raise ValueError(f"contact_points geom must be a sphere, got {geom_name}")
+			body_name = mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_BODY, int(model.geom_bodyid[geom_id]))
+			radius = float(model.geom_size[geom_id][0])
+			geom_quat_wxyz = np.asarray(model.geom_quat[geom_id], dtype=np.float64)
+			rotation = Rotation.from_quat(geom_quat_wxyz[[1, 2, 3, 0]]).as_matrix()
+			local_offset = np.asarray(model.geom_pos[geom_id], dtype=np.float64) + rotation @ np.array(
+				[0.0, 0.0, -radius], dtype=np.float64
+			)
+			contact_points[str(contact_name)] = (str(body_name), local_offset.astype(np.float32))
+			continue
+
+		if "body" not in spec or "local_offset" not in spec:
+			raise ValueError(
+				f"contact_points['{contact_name}'] must declare either 'geom' or "
+				f"'body' + 'local_offset' in: {config_path}"
+			)
+		local_offset = np.asarray([float(v) for v in spec["local_offset"]], dtype=np.float32)
+		if local_offset.shape != (3,):
+			raise ValueError(f"contact_points['{contact_name}'].local_offset must have 3 values")
+		contact_points[str(contact_name)] = (str(spec["body"]), local_offset)
+
+	return contact_points
+
+
+def compute_contact_point_offset_in_anchor_frame(
+	robot_mjcf_path: Path,
+	anchor_body: str,
+	target_body: str,
+	target_local_offset: np.ndarray,
+) -> np.ndarray:
+	"""把目标 body 坐标系下的接触点换算到锚点 body 坐标系。
+
+	要求目标 body 与锚点 body 之间是刚性连接（同一 body 或固定关节子体）；
+	Origo 的 contact_points 直接挂在踝体（即锚点）上，此处为恒等变换。
+	"""
+	if anchor_body == target_body:
+		return np.asarray(target_local_offset, dtype=np.float32).reshape(3)
+
+	model = mujoco.MjModel.from_xml_path(str(robot_mjcf_path))
+	data = mujoco.MjData(model)
+	mujoco.mj_forward(model, data)
+
+	anchor_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, anchor_body)
+	target_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, target_body)
+	if anchor_id < 0:
+		raise ValueError(f"Missing robot anchor body in MJCF: {anchor_body}")
+	if target_id < 0:
+		raise ValueError(f"Missing robot target body in MJCF: {target_body}")
+
+	anchor_rot = data.xmat[anchor_id].reshape(3, 3)
+	target_rot = data.xmat[target_id].reshape(3, 3)
+	point_world = data.xpos[target_id] + target_rot @ np.asarray(target_local_offset, dtype=np.float64)
+	return (anchor_rot.T @ (point_world - data.xpos[anchor_id])).astype(np.float32)
+
+
 def load_scalar_int_config(config_path: Path, field_name: str, default: int | None = None) -> int:
 	if not config_path.exists():
 		raise FileNotFoundError(f"Config file not found: {config_path}")
@@ -1084,6 +1182,7 @@ def append_robot_foot_keypoints(
 	contact_name_to_body = {
 		canonicalize_contact_name(body_name): body_name for body_name in target_contact_links
 	}
+	contact_points = load_contact_points_config(robot_config_path, robot_mjcf_path)
 	anchor_specs = (
 		("left_foot_end", "left_calf"),
 		("right_foot_end", "right_calf"),
@@ -1096,24 +1195,38 @@ def append_robot_foot_keypoints(
 	extra_names: list[str] = []
 
 	for contact_name, anchor_link_name in anchor_specs:
-		target_body_name = contact_name_to_body.get(contact_name)
-		if target_body_name is None:
-			continue
 		if anchor_link_name not in robot_links:
 			raise ValueError(f"Missing robot link required for extra foot keypoints: {anchor_link_name}")
 		anchor_body_name = robot_links[anchor_link_name][1]
 		anchor_idx = keypoint_index[anchor_link_name]
 		anchor_positions = keypoints[:, anchor_idx, :]
 		anchor_quaternions = keypoint_quaternions[:, anchor_idx, :]
-		local_offset = compute_robot_body_local_offset(
-			robot_mjcf_path,
-			anchor_body=anchor_body_name,
-			target_body=target_body_name,
-		)
+
+		# contact_points 优先：接触点允许直接挂在锚点 body 上（Origo 的足底即踝体上的一点）
+		if contact_name in contact_points:
+			target_body_name, target_local_offset = contact_points[contact_name]
+			local_offset = compute_contact_point_offset_in_anchor_frame(
+				robot_mjcf_path,
+				anchor_body=anchor_body_name,
+				target_body=target_body_name,
+				target_local_offset=target_local_offset,
+			)
+			extra_name = contact_name
+		else:
+			target_body_name = contact_name_to_body.get(contact_name)
+			if target_body_name is None:
+				continue
+			local_offset = compute_robot_body_local_offset(
+				robot_mjcf_path,
+				anchor_body=anchor_body_name,
+				target_body=target_body_name,
+			)
+			extra_name = target_body_name
+
 		world_offset = quat_rotate_vectors_wxyz(anchor_quaternions, local_offset)
 		extra_positions.append(anchor_positions + world_offset)
 		extra_quaternions.append(anchor_quaternions)
-		extra_names.append(target_body_name)
+		extra_names.append(extra_name)
 
 	if not extra_positions:
 		return keypoints, keypoint_quaternions, extra_names

@@ -22,11 +22,18 @@ keypoints_path: "output_data/keypoints/origo/body_check_001__A548_M_from_g1_keyp
 # 关节限位补偿：key 是「子串匹配」而非精确关节名
 # （robot_retarget.py::_apply_joints_limit_offset 用 `key in joint_name` 匹配），
 # 因此 knee_joint 会同时命中 left_knee_joint / right_knee_joint。
-# 数值沿用 g1.yaml；Origo 膝关节 ROM 为 0 ~ 1.2217 rad，抬起下限是为了让 IK
-# 有一点点屈膝余量，是否需要按 Origo 的实测 ROM 重调【待确认】。
+#
+# 两个条目的复核结果（dance1_subject2_from_g1，3945 帧）：
+#   knee_joint  [10, 0]：抬升后 Origo 膝关节范围 0 ~ 1.2217 -> 0.1745 ~ 1.2217 rad。
+#     实测把抬升去掉（0）后，全片段 IK 位置残差 0.0213 -> 0.0208 m，接触相足底高度
+#     不变（+0.0139 m），即对结果无实质影响。保留 10°，理由与 g1 相同：膝关节零位是
+#     伸直的（下限 0 即奇异位形），留一点屈膝余量避免 IK 停在奇异点。
+#   elbow_pitch_joint  [20, 0]：g1 的肘零位已屈曲，抬下限是为了留余量；Origo 的肘
+#     零位是伸直的，该偏移等于直接砍掉 20° 行程。实测去掉后全片段 IK 姿态残差
+#     9.60 -> 8.38°，位置残差不变，故改为 0（条目保留，用于记录这一取舍）。
 joints_limit_offset_degrees:
   knee_joint: [10.0, 0.0]
-  elbow_pitch_joint: [20.0, 0.0]
+  elbow_pitch_joint: [0.0, 0.0]
 
 # 两骨 IK 的膝盖弯曲强度（度）。上游文档建议实用值 15.0。
 knee_angle_offset_degrees: 15.0
@@ -91,24 +98,52 @@ robot_links:
   right_fore_arm: [right_elbow_pitch_link, right_elbow_pitch_link]
 
 # -----------------------------------------------------------------------------
-# contact_links：用于「接触锁定」（足端防滑）的目标 body 列表
+# contact_links：承载足底接触几何的目标 body（本段保留，语义见下方 contact_points）
 #
-# ⚠️ 已知限制【待处理】：
-# 上游实现（robot_retarget.py::setup_contact_targets）要求
+# 上游实现（robot_retarget.py::setup_contact_targets）原本要求
 #   len(目标 contact_links) == len(源关键点 contact_names)
 # 源是 g1 时 contact_names 固定为 6 个：
 #   [left_foot_end, left_toe, right_foot_end, right_toe, left_hand, right_hand]
-# 而 Origo 既没有 toe / foot_end 也没有手部 body，只有左右两个踝 roll 体，
-# 因此这里只能给出 2 条。运行时脚本会打印
-#   "[contact target] skip: robot contact_links count 2 != keypoint contact_names count 6"
-# 接触锁定自动关闭 —— 动作仍可生成，但支撑相的足端漂移会明显一些。
-# 要真正打开，需要在 Origo 的 MJCF 里补 toe/heel site（或改上游代码按语义配对），
-# 而不是在这里硬凑 6 个 body（硬凑会导致同一个 body 建两个互相冲突的 FrameTask）。
+# 而 Origo 只有左右两个踝 roll 体，逐一配对无法成立。现在改由 contact_points
+# 按语义配对（多个接触名可指向同一个 body），本段只用于声明「足底几何所在的 body」。
 # -----------------------------------------------------------------------------
 contact_links: [left_ankle_roll_link, right_ankle_roll_link]
 
-# 以下接触检测参数沿用 g1.yaml，Origo 体型更小（9.27 kg、腿更短），
-# 触地高度阈值 0.05 m 与速度阈值 0.5 m/s 都需要按实际动作重标定【待确认】。
+# -----------------------------------------------------------------------------
+# contact_points：源接触名 -> 目标侧接触点（本仓库新增，非上游字段）
+#
+# 上游只支持「contact_links 与源接触名等长、逐一配对」，Origo 没有 toe / foot_end
+# body，只能给出 2 条，导致：
+#   (a) 追加接触关键点时找不到目标 body 而跳过，接触高度参考回落到**源空间**的
+#       g1 足端高度，Origo 关键点的绝对高度未被修正；
+#   (b) 接触锁定因数量不等被整段跳过。
+# 本段显式声明「接触名 -> 接触点」，不再要求与源接触名数量相等，多个接触名可以
+# 指向同一个 body（Origo 的 4 个足部接触点 -> 2 个踝体）。
+#
+# 取值来源：两个踝体的 4 个碰撞球代理即足跟 / 足尖，接触点取球体最低点
+#   left_ankle_roll_link_collision_0  : 球心 x = -0.06770、z = -0.03287（足跟）
+#   left_ankle_roll_link_collision_2  : 球心 x = +0.08230、z = -0.03287（足尖）
+#   半径 0.01，故最低点 z = -0.04287；零位踝体原点 z = +0.04285，足底恰好落在 z = 0，
+#   与该代理一致。用 geom 写法而不是写死数值，是为了资产更新后自动跟随；也可改写为
+#   left_foot_end: {body: left_ankle_roll_link, local_offset: [-0.06770, 0.0, -0.04287]}
+# 接触点只用于「接触相最低点对齐」与接触锁定，不参与 ik_match_table；手部接触
+# （left_hand / right_hand）在 Origo 上没有对应体，故意不声明。
+# -----------------------------------------------------------------------------
+contact_points:
+  left_foot_end: {geom: left_ankle_roll_link_collision_0}
+  left_toe: {geom: left_ankle_roll_link_collision_2}
+  right_foot_end: {geom: right_ankle_roll_link_collision_0}
+  right_toe: {geom: right_ankle_roll_link_collision_2}
+
+# 接触检测参数。注意实际生效位置：
+#   contact_vel_calculate_window / contact_vel_threshold / contact_height_threshold /
+#   contact_height_lpf_alpha 由**源侧**配置读取（robot_replay.py 取 source_robot_config，
+#   smpl_replay.py 取 skeleton_config），本文件的这四个值当前不参与流水线，
+#   保留是为了与 g1.yaml 的字段对齐、不制造两套格式。
+#   contact_pos_fixed_factor 由**目标侧**读取（robot_retarget.py 的接触锁定位置代价）。
+# 实测（dance1_subject2_from_g1）：该代价 0 / 15 / 30 对应接触相足底均值
+#   +1.51 / +1.39 / +1.14 cm（改权重前口径），即接触锁定对足端防滑有效但作用有限，
+#   取 15.0。
 contact_vel_calculate_window: 6
 contact_vel_threshold: 0.5
 contact_height_threshold: 0.05
@@ -118,22 +153,29 @@ contact_pos_fixed_factor: 15.0
 # -----------------------------------------------------------------------------
 # ik_match_table：骨架关键点 -> [Origo body, 位置权重, 旋转权重]
 #
-# 权重沿用 g1.yaml 的相对量级（骨盆 100 / 髋踝肩 30 / 肘腕 10）。
-# 位置权重与旋转权重同时为 0 的条目会被 robot_retarget.py 跳过（不建 IK 任务），
-# 这正是「Origo 没有对应自由度」时的关闭方式。
-# ⚠️【待确认】权重是根据 g1 的比例拍的，Origo 更矮更轻，需要按可视化和
-# task error 重新调；尤其是 thigh 的旋转权重 (0, 3.0) 是否合适。
+# 逐项复核结果（dance1_subject2_from_g1，3945 帧；接触相足底高度由
+# tool/motion_metrics.py 统计）：
+#   髋 / 踝位置权重 30 -> 60：踝位置残差 2.32 -> 1.41 cm、髋位置残差 1.94 -> 1.55 cm，
+#     接触相足底由 +1.39 cm 浮空降到 +0.62 cm（g1 为 −0.62 / −0.90 cm）；
+#     代价是骨盆位置残差 0.46 -> 0.97 cm、姿态残差 9.60 -> 10.45°。
+#     全片段 IK 位置残差 0.0213 -> 0.0210 m，整体并未变差，故采用 60。
+#   其余条目的残差（位置 / 姿态，度）：shoulder 1.17/8.14、arm(肘) 2.91/14.89、
+#     thigh 3.00/10.70、calf 2.32/2.46、骨盆 0.46/—。髋 / 大腿的姿态残差偏大
+#     （15.8 / 10.7°）主要来自 g1 的 left/right_hip_roll_link 零位带 −10° 静倾、
+#     而 Origo 的 thigh_roll 零位为 0，属 key_frame_config 一侧的待办，未在本次调整。
+#   位置权重与旋转权重同时为 0 的条目会被 robot_retarget.py 跳过（不建 IK 任务），
+#     这正是「Origo 没有对应自由度」时的关闭方式。
 # -----------------------------------------------------------------------------
 ik_match_table: {
   "hips_mean": ["base_link", 100, 0],
 
-  "left_hip": ["left_thigh_roll_link", 30, 3],
+  "left_hip": ["left_thigh_roll_link", 60, 3],
   "left_thigh": ["left_knee_link", 0.0, 3.0],
-  "left_calf": ["left_ankle_roll_link", 30, 3],
+  "left_calf": ["left_ankle_roll_link", 60, 3],
 
-  "right_hip": ["right_thigh_roll_link", 30, 3],
+  "right_hip": ["right_thigh_roll_link", 60, 3],
   "right_thigh": ["right_knee_link", 0.0, 3.0],
-  "right_calf": ["right_ankle_roll_link", 30, 3],
+  "right_calf": ["right_ankle_roll_link", 60, 3],
 
   # Origo 无颈/头自由度：权重全 0，等价于不约束（保留键是为了与关键点负载对齐）。
   "head": ["torso_link", 0, 0],
@@ -266,19 +308,19 @@ key_frame_config:
 # =============================================================================
 # DRAFT TODO（本文件尚未验证通过的清单）
 #
-# 1. [最重要] key_frame_config：小臂的 90° 零位差已按零位实测补齐
+# 1. [最重要，未完成] key_frame_config：小臂的 90° 零位差已按零位实测补齐
 #    （left_fore_arm / right_fore_arm 的 offset_deg_xyz，见上文注释）；
-#    其余条目仍逐字沿用 g1 的 axis_map_cols，需按 Origo URDF/MJCF 中各 link 的
-#    rpy 继续逐条验证。
-# 2. contact_links 只有 2 条 → 上游的接触锁定会自动跳过，足端防滑缺失；
-#    需要给 Origo MJCF 补 toe/heel site 或改上游按语义配对。
-# 3. ik_match_table 的权重比例、joints_limit_offset_degrees 的膝关节与肘关节抬升、
-#    contact_* 阈值都沿用 g1，需要按 Origo 的实际体型与 ROM 重标定。
-#    其中 elbow_pitch_joint 的 [20, 0] 需重点复核：g1 的肘零位已屈曲，抬下限是为留余量；
-#    Origo 的肘零位是伸直的，该偏移等于砍掉 20° 行程（实测去掉后肘姿态跟踪误差
-#    81.5° → 66.8°，位置误差基本不变）。
-# 4. head / fore_arm 两条链在 Origo 上长度为 0（被折叠到 shoulder_mean / 肘），
+#    其余条目仍逐字沿用 g1 的 axis_map_cols。已核对两侧零位世界姿态除 g1 的
+#    left/right_hip_roll_link 带 −10° 静倾外全为单位阵，映射本身成立；但该静倾使
+#    Origo 的髋 / 大腿姿态残差偏大（14.4 / 8.7°，g1 为 1.6 / 1.9°），需继续按
+#    Origo URDF/MJCF 中各 link 的 rpy 逐条验证。
+# 2. [已完成] 接触锁定已恢复：contact_links 与源接触名的数量约束不再适用，
+#    改由 contact_points 按语义配对（见上文两段注释）。
+# 3. [已完成] ik_match_table 的髋 / 踝位置权重（30 -> 60）与 joints_limit_offset_degrees
+#    的肘关节抬升（[20, 0] -> [0, 0]）已按实测重标定；contact_* 中只有
+#    contact_pos_fixed_factor 由本文件生效（已确认取 15.0），其余四项由源侧配置读取。
+# 4. [未完成] head / fore_arm 两条链在 Origo 上长度为 0（被折叠到 shoulder_mean / 肘），
 #    头部与前臂姿态不被跟踪，这是有意的取舍，需要确认是否可接受。
-# 5. 双臂只有 4 自由度且无腕部，手部接触（上游的 left_hand/right_hand 接触点）
+# 5. [未完成] 双臂只有 4 自由度且无腕部，手部接触（上游的 left_hand/right_hand 接触点）
 #    在 Origo 上没有对应体，抓取类动作的表现需要单独评估。
 # =============================================================================

@@ -1,5 +1,8 @@
 # ---- SMPL-X models (must be downloaded separately, see README) ----
 asset/smplx/
+# 模型放错位置时也不要入库（单个文件约 100 MB）
+/SMPL*.npz
+/SMPL*.pkl
 
 # ---- Python ----
 __pycache__/

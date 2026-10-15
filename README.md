@@ -74,12 +74,18 @@ origo-retarget/
 │   ├── retarget_from_robot.sh    # 源机器人动作 → 目标机器人（一键）
 │   └── retarget_from_smplx.sh    # SMPL-X 人体动作 → 目标机器人（一键）
 ├── tool/
-│   └── render_compare.py         # 多个目标机器人并排渲染成 MP4 / 抽帧拼图（人工校验）
+│   ├── render_compare.py         # 多个目标机器人并排渲染成 MP4 / 抽帧拼图（人工校验）
+│   └── motion_metrics.py         # 足底高度 / IK 残差 / 限位统计（定量校验）
+├── docs/
+│   ├── retargeting-zh.md         # 上游算法文档（中文）
+│   ├── retargeting-en.md         # 上游算法文档（英文）
+│   └── contact-points-zh.md      # 目标侧接触点（contact_points）设计与实测
 ├── asset/
 │   ├── robot/
 │   │   ├── g1_description/       # Unitree G1（源机器人）
 │   │   └── origo/                # Origo（目标机器人，本地副本，权威值见 origo-description）
-│   └── skeleton/                 # SMPL-X 骨架 URDF / MJCF
+│   ├── skeleton/                 # SMPL-X 骨架 URDF / MJCF
+│   └── smplx/                    # SMPL-X 模型（需自行下载，不入库）
 ├── dataset/
 │   ├── lafan1_g1/                # LAFAN1 → G1 的重定向动作（源机器人 CSV）
 │   ├── bones_g1/                 # BONES-SEED → LAFAN1 格式
@@ -203,6 +209,17 @@ MUJOCO_GL=egl python tool/render_compare.py --mode sheet --sheet-frames 8 \
 
 无显示器时必须设置 `MUJOCO_GL=egl`（脚本按 EGL 离屏渲染）。
 
+### 5）定量校验
+
+`tool/motion_metrics.py` 对重定向输出做数值统计（不渲染、不需显示器）：逐帧 `mj_forward`
+后给出足底最低点、接触相足底高度、每个 `ik_match_table` 条目的位置 / 姿态残差、
+关节越限与 NaN。口径见该文件头注释与 [`docs/contact-points-zh.md`](docs/contact-points-zh.md)。
+
+```bash
+python tool/motion_metrics.py --motion dance1_subject2_from_g1 --robots g1 origo
+python tool/motion_metrics.py --motion Form_1_stageii --robots g1 origo --json out.json
+```
+
 ---
 
 ## 依赖
@@ -233,10 +250,32 @@ MUJOCO_GL=egl python tool/render_compare.py --mode sheet --sheet-frames 8 \
       缩放根节点的逐帧增量、保留源侧绝对高度，Origo 因此沿用 g1 的骨盆高度（0.62 m，而其腿长仅
       0.347 m），足底最低点全程 ≥ 0.17 m、中位数 0.26 m。改为同时缩放首帧高度锚点后，
       g1 输出数值不变（最大差 1.2e-06），Origo 接触相足底中位数由 +0.26 m 降至 −0.03 m
-- [ ] **Origo 足底在接触相仍平均下陷约 2.6 cm**（p5 −0.07 m、最小 −0.11 m；g1 为 0 ± 0.01 m）。
-      两个独立来源：(a) `offset_keypoints_by_contact_height` 在目标侧解析不到接触参考关键点
-      （Origo 的 15 条关键点不含 `left_foot_end` / `left_toe` 等），回落到源空间接触点高度，
-      未计入 Origo 足端网格低于踝体的距离；(b) 接触锁定被跳过，踝 pitch 不受约束使足底倾覆
+- [x] **修复 Origo 足底接触相下陷**（新增 `contact_points` 配置段与接触点按语义配对，
+      设计与实测见 [`docs/contact-points-zh.md`](docs/contact-points-zh.md)）。下陷有两个
+      独立来源，均已消除：
+      (a) 接触高度参考落到了源空间 —— Origo 没有 `left_foot_end` / `left_toe` body，
+      追加接触关键点时找不到目标 body，`offset_keypoints_by_contact_height` 回落到源侧
+      （g1）的接触点高度，Origo 关键点的绝对高度未被修正；
+      (b) 接触锁定因 `len(contact_links) = 2 != len(contact_names) = 6` 被整段跳过。
+      现在 `contact_points` 用踝体碰撞球的最低点声明足跟 / 足尖接触点，
+      `robot_retarget.py` 的接触锁定改为**按目标 body 分组**：多个源接触名可指向同一
+      body，每个 body 只建一个 FrameTask，接触状态取各接触名的逻辑或。
+      实测（`dataset/lafan1_g1/dance1_subject2.csv` → Origo，3945 帧）：
+      接触相足底最低点均值 **−0.0176 / −0.0216 m → +0.0062 / +0.0026 m**
+      （g1 同口径 −0.0062 / −0.0090 m），p5 由 −0.043 / −0.053 m 变为 −0.012 / −0.022 m
+- [x] **新增定量校验工具 [`tool/motion_metrics.py`](tool/motion_metrics.py)**：逐帧 `mj_forward`
+      后统计足底最低点（该脚全部非碰撞可视 geom 的世界系最低 z）、接触相足底高度、
+      每个 `ik_match_table` 条目的位置 / 姿态残差、关节越限与 NaN。
+      接触相由关键点 pkl 的 `contact_states` 判定。**本文件后续所有足底数字均出自该工具**，
+      与上一轮「平均下陷 2.6 cm」的口径不同，不再沿用
+- [x] **多片段回归**（同一 g1 → Origo 机器人路线，各片段均无 NaN、无关节越限）：
+      `walk1_subject1`（7840 帧）IK 位置残差 0.0167 m、接触相足底 +0.0067 / +0.0062 m（p5 −0.002 m）；
+      `run2_subject4`（7345 帧）0.0192 m、+0.0055 / +0.0018 m；
+      `jumps1_subject5`（7334 帧）0.0186 m、+0.0079 / +0.0048 m；
+      `fight1_subject2`（7347 帧）0.0185 m、+0.0038 / −0.0000 m；
+      `body_check_001__A548_M`（3769 帧）0.0203 m、+0.0103 / +0.0092 m；
+      `fallAndGetUp1_subject1`（5047 帧）0.0269 m、−0.0141 / −0.0130 m（倒地段落接触判定本身
+      不适用于足底对齐，负值属预期）
 - [x] **修复 Origo 手臂链的骨架分解（`robot_links`）**：源骨架的 `shoulder_mean`
       （两肩中点）在 Origo 上不是一个 body，而肩带中心（左右 `arm_roll` 的中点 (0,0,0.244)）
       才是源侧那两段的分界点。原先 `neck: [base_link, torso_link]`（0.0986 m）、
@@ -259,18 +298,36 @@ MUJOCO_GL=egl python tool/render_compare.py --mode sheet --sheet-frames 8 \
       左小臂世界方向与 g1 的偏差 71.3° → **16.5°**；
       肩姿态跟踪误差 41.2° → **7.8°**、小臂 75.8° → **14.0°**。
       腿部与 g1 输出不受影响（g1 逐位不变）
-- [ ] **校验 Origo 重定向的动作质量**：`key_frame_config` 的 `axis_map_cols`
-      （除 `left_fore_arm` / `right_fore_arm` 的偏移外仍逐字沿用 g1，而 Origo 的 body
-      坐标系由 SolidWorks 导出时确定），其次是 `ik_match_table` 的权重比例
-      （左肩 30 / 左肘 10 与 `contact_*` 阈值）
-- [ ] **`joints_limit_offset_degrees` 的肘部抬升待复核**：`elbow_pitch_joint: [20, 0]`
-      沿用 g1（g1 肘零位已屈曲，抬下限是为了留余量）；Origo 肘零位是伸直的，
-      该偏移等于砍掉 20° 行程。实测去掉后肘姿态跟踪误差 81.5° → 66.8°，
-      位置误差基本不变，故未随本次改动调整，留待与权重一起重标定
-- [ ] **恢复足端防滑（接触锁定）**：Origo 只有 2 个踝部 body，而 `setup_contact_targets`
-      要求与源侧 6 个接触点一一对应，因此运行时自动跳过（会打印 `[contact target] skip`）；
-      需要给 Origo 的 MJCF 补 toe/heel site，或改上游实现按语义配对
-- [ ] SMPL-X 路线尚未验证（需先自行下载 `asset/smplx/` 模型才能执行 `retarget_from_smplx.sh`）
+- [ ] **校验 Origo 重定向的动作质量（剩余项：`key_frame_config` 的 `axis_map_cols`）**：
+      除 `left_fore_arm` / `right_fore_arm` 的偏移外仍逐字沿用 g1。已核对两侧零位世界姿态
+      除 g1 的 `left/right_hip_roll_link` 带 −10° 静倾外全为单位阵，映射本身成立；
+      但该 −10° 静倾使 Origo 的髋 / 大腿姿态残差偏大（14.4 / 8.7°，g1 为 1.6 / 1.9°）
+- [x] **重标定 `ik_match_table` 权重、关节限位补偿与接触阈值**：
+      髋 / 踝位置权重 30 → 60（踝位置残差 2.32 → 1.41 cm、接触相足底由 +1.39 cm 浮空
+      降到 +0.62 cm；代价是骨盆位置残差 0.46 → 0.97 cm、姿态残差 9.60 → 10.45°，
+      全片段 IK 位置残差 0.0213 → 0.0210 m，整体未变差）；
+      `elbow_pitch_joint` 抬升 [20, 0] → [0, 0]（Origo 肘零位本就伸直，抬下限等于砍掉
+      20° 行程，去掉后姿态残差 9.60 → 8.38°，位置残差不变）；
+      `knee_joint` [10, 0] 实测对结果无影响（IK 位置残差 0.0213 → 0.0208 m、足底高度不变），
+      按与 g1 相同的「避免伸直奇异」理由保留。
+      `contact_vel_calculate_window` / `contact_vel_threshold` / `contact_height_threshold` /
+      `contact_height_lpf_alpha` 实际由**源侧**配置读取（`robot_replay.py` 取源机器人、
+      `smpl_replay.py` 取 `config/skeleton/skeleton.yaml`），Origo 本文件的这四个值不参与
+      流水线，已在配置注释中说明；`contact_pos_fixed_factor` 由目标侧读取（接触锁定位置代价），
+      取 15.0（实测 0 / 15 / 30 对应接触相足底 +1.51 / +1.39 / +1.14 cm，锁定生效但作用有限）
+- [x] **恢复足端防滑（接触锁定）**：不再依赖「目标 `contact_links` 与源接触名数量相等」，
+      改由 `contact_points` 按语义配对（`left_foot_end` + `left_toe` → `left_ankle_roll_link`）。
+      运行时打印 `[contact target] enabled: ['left_foot_end/left_toe->left_ankle_roll_link (src=left_calf)', ...]`，
+      g1 的六条单名接触条目输出与改动前逐字节一致
+- [x] **SMPL-X 路线跑通并验证**：模型按默认路径放入 `asset/smplx/SMPLX_NEUTRAL.npz`
+      （该目录已在 `.gitignore` 中），`bash/retarget_from_smplx.sh` 三阶段
+      （关键点提取 → 重定向 → 可视化）在 `dataset/ACCAD/Form_1_stageii.npz`
+      （2222 帧 @ 120 fps）上对 g1 与 Origo 全部通过：无 NaN、无关节越限，
+      IK 位置残差 g1 0.0239 m / Origo 0.0203 m。
+      接触相足底最低点均值 g1 −0.0128 / −0.0126 m、Origo −0.0147 / −0.0096 m
+      （修复前）→ Origo +0.0041 / +0.0067 m（修复后）。
+      第 3 阶段需显示器；无显示器时用 `tool/render_compare.py` 离屏复核
+      （已渲染 `output_data/preview/form1_smplx_sheet.png`）
 - [x] **本地资产副本与 `origo-description` 对齐（世界放置与场景几何）**：
       `asset/robot/origo/mjcf/edu3_nqj13_trainable_fullbody.xml` 的根 body 改为
       `pos="0 0 0.368"`（默认位形足底落在 `z=0`），并移除 worldbody 中的 `floor` 平面

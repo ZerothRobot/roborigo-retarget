@@ -106,6 +106,7 @@ class RobotRetarget:
         joints_limit_offset_degrees: dict | None = None,
         contact_body_names: list | tuple | dict | None = None,
         contact_position_cost: float = 10.0,
+        contact_points: dict | None = None,
     ):
         self.xml_file = model_path
         self.keypoint_path = keypoint_path
@@ -117,6 +118,7 @@ class RobotRetarget:
         self.render_debug = render_debug
         self.joints_limit_offset_degrees = joints_limit_offset_degrees or {}
         self.contact_body_names = self._normalize_contact_body_names(contact_body_names)
+        self.contact_points = contact_points or {}
         self.contact_position_cost = float(contact_position_cost)
         self.verbose = verbose
         self.solver = solver
@@ -273,23 +275,76 @@ class RobotRetarget:
                 self.task_errors[task] = []
         pass
 
+    def _build_contact_name_to_body(self) -> dict:
+        """解析「源接触名 -> 目标 body」。
+
+        优先使用配置里的 ``contact_points``（接触名 -> 接触点；接触点可以直接给出
+        body，也可以用 MJCF 里的球体 geom 表示，此时 body 由 geom 反查）；未声明时
+        回落到上游的「contact_links 与 contact_names 等长、按顺序逐一配对」。
+        """
+        mapping = {}
+        if self.contact_points:
+            for contact_name, spec in self.contact_points.items():
+                body_name = self._resolve_contact_point_body(spec)
+                if body_name is None:
+                    if self.verbose:
+                        print(f"[contact target] cannot resolve a target body for {contact_name}")
+                    continue
+                mapping[str(contact_name)] = body_name
+            return mapping
+
+        if self.contact_body_names and len(self.contact_body_names) == len(self.contact_names):
+            for body_name, contact_name in zip(self.contact_body_names, self.contact_names):
+                mapping[str(contact_name)] = str(body_name)
+        return mapping
+
+    def _resolve_contact_point_body(self, spec) -> str | None:
+        """从 contact_points 的条目里取出目标 body（支持 {body: ...} / {geom: ...}）。"""
+        if isinstance(spec, str):
+            return spec
+        if not isinstance(spec, dict):
+            return None
+        if spec.get("body"):
+            return str(spec["body"])
+        geom_name = spec.get("geom")
+        if not geom_name:
+            return None
+        geom_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_GEOM, str(geom_name))
+        if geom_id < 0:
+            raise ValueError(f"Missing contact geom in MJCF: {geom_name}")
+        body_name = mujoco.mj_id2name(
+            self.model, mujoco.mjtObj.mjOBJ_BODY, int(self.model.geom_bodyid[geom_id])
+        )
+        return str(body_name) if body_name else None
+
     def setup_contact_targets(self):
-        if not self.contact_body_names or not self.contact_state_name_to_idx:
+        if not self.contact_state_name_to_idx:
             return
 
-        if len(self.contact_body_names) != len(self.contact_names):
+        name_to_body = self._build_contact_name_to_body()
+        if not name_to_body:
             if self.verbose:
                 print(
                     "[contact target] skip: robot contact_links count "
-                    f"{len(self.contact_body_names)} != keypoint contact_names count {len(self.contact_names)}"
+                    f"{len(self.contact_body_names)} != keypoint contact_names count "
+                    f"{len(self.contact_names)}, and no contact_points mapping is declared"
                 )
             return
 
-        for body_name, contact_name in zip(self.contact_body_names, self.contact_names):
-            contact_state_idx = self.contact_state_name_to_idx.get(contact_name)
-            if contact_state_idx is None:
+        # 按目标 body 分组：多个源接触名可以指向同一个 body（Origo 的足跟 / 足尖都
+        # 挂在踝体上），每个 body 只建一个 FrameTask，接触状态取各接触名的逻辑或。
+        grouped_state_indices: dict[str, list[int]] = {}
+        ordered_body_names: list[str] = []
+        for contact_name, contact_state_idx in self.contact_state_name_to_idx.items():
+            body_name = name_to_body.get(str(contact_name))
+            if body_name is None:
                 continue
+            if body_name not in grouped_state_indices:
+                grouped_state_indices[body_name] = []
+                ordered_body_names.append(body_name)
+            grouped_state_indices[body_name].append(int(contact_state_idx))
 
+        for body_name in ordered_body_names:
             source_keypoint_name = self._resolve_body_source_keypoint(body_name)
             if source_keypoint_name is None:
                 if self.verbose:
@@ -297,14 +352,19 @@ class RobotRetarget:
                 continue
 
             task = self._ensure_contact_task(body_name)
+            state_indices = grouped_state_indices[body_name]
             self.contact_targets.append(
                 {
                     "body_name": body_name,
-                    "contact_name": contact_name,
-                    "contact_state_idx": contact_state_idx,
+                    "contact_names": [
+                        name
+                        for name, idx in self.contact_state_name_to_idx.items()
+                        if idx in state_indices
+                    ],
+                    "contact_state_indices": state_indices,
                     "source_keypoint_name": source_keypoint_name,
                     "mean_positions": self._build_contact_mean_positions(
-                        contact_state_idx=contact_state_idx,
+                        contact_state_indices=state_indices,
                         source_keypoint_name=source_keypoint_name,
                     ),
                     "task": task,
@@ -313,7 +373,8 @@ class RobotRetarget:
 
         if self.verbose and self.contact_targets:
             summary = [
-                f"{item['contact_name']}->{item['body_name']} (src={item['source_keypoint_name']})"
+                f"{'/'.join(item['contact_names'])}->{item['body_name']} "
+                f"(src={item['source_keypoint_name']})"
                 for item in self.contact_targets
             ]
             print(f"[contact target] enabled: {summary}")
@@ -353,9 +414,11 @@ class RobotRetarget:
             raise ValueError(f"Body not found: {body_name}")
         return self.configuration.data.xpos[body_id], self.configuration.data.xquat[body_id]
 
-    def _build_contact_mean_positions(self, contact_state_idx, source_keypoint_name):
+    def _build_contact_mean_positions(self, contact_state_indices, source_keypoint_name):
         mean_positions = np.zeros((self.num_frames, 3), dtype=np.float64)
-        contact_states = self.contact_seq[:, contact_state_idx].astype(bool)
+        contact_states = np.any(
+            self.contact_seq[:, list(contact_state_indices)].astype(bool), axis=1
+        )
         if not np.any(contact_states):
             return mean_positions
 
@@ -381,11 +444,11 @@ class RobotRetarget:
         return mean_positions
 
     def _get_contact_locked_position(self, frame_idx, contact_target):
-        contact_state_idx = contact_target["contact_state_idx"]
+        contact_state_indices = contact_target["contact_state_indices"]
         source_keypoint_name = contact_target["source_keypoint_name"]
 
         target_pos, _ = self._get_target_pose(frame_idx, source_keypoint_name)
-        in_contact = bool(self.contact_seq[frame_idx, contact_state_idx])
+        in_contact = bool(np.any(self.contact_seq[frame_idx, contact_state_indices]))
         if in_contact:
             return contact_target["mean_positions"][frame_idx], True
         return target_pos, False
@@ -752,6 +815,7 @@ if  __name__ == "__main__":
             field_name: config.get(field_name, [])
             for field_name in RobotRetarget.LEGACY_CONTACT_CONFIG_TO_NAMES
         }
+    contact_points = config.get("contact_points")
     contact_position_cost = config.get("contact_pos_fixed_factor", 10.0)
     
     robot_retarget = RobotRetarget(
@@ -764,6 +828,7 @@ if  __name__ == "__main__":
         joints_limit_offset_degrees=joints_limit_offset_degrees,
         contact_body_names=contact_body_names,
         contact_position_cost=contact_position_cost,
+        contact_points=contact_points,
     )
 
     robot_retarget.retarget()

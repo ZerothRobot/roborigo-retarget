@@ -46,6 +46,20 @@
   11. 新增 `tool/render_compare.py`（Origo 自行编写，非上游内容）：把多个目标机器人的重定向结果
       并排离屏渲染成 MP4 / 抽帧拼图，供人工校验；上游仅有 `scripts/multi_robot_visualize.py`
       的交互式窗口版本。
+  12. 新增 `tool/motion_metrics.py`（Origo 自行编写，非上游内容）：逐帧 `mj_forward` 统计足底
+      最低点、接触相足底高度、`ik_match_table` 各条目的位置 / 姿态残差、关节越限与 NaN。
+  13. `scripts/smpl_replay.py` 新增 `load_contact_points_config` 与
+      `compute_contact_point_offset_in_anchor_frame`；`append_robot_foot_keypoints` 与
+      `robot_replay.py::append_target_contact_keypoints` 改为优先读取机器人配置里新增的
+      可选段 `contact_points`（源接触名 -> 目标 body + 局部偏移，或 MJCF 球体 geom 的最低点），
+      使目标机器人无需新增 body 也能声明足底接触点；未声明该段时行为不变。
+  14. `scripts/robot_retarget.py::setup_contact_targets` 由「`contact_links` 与源接触名等长、
+      逐一配对」改为**按目标 body 分组**：多个源接触名可指向同一个 body，每个 body 只建一个
+      `FrameTask`，接触状态取各接触名的逻辑或；单接触名单 body 的情形与上游完全等价。
+  15. `config/robot/origo.yaml` 新增 `contact_points` 段，并按其实际效果重标定
+      `ik_match_table` 的髋 / 踝位置权重（30 -> 60）与 `joints_limit_offset_degrees` 的
+      肘关节抬升（[20, 0] -> [0, 0]）。
+  16. 新增 `docs/contact-points-zh.md`（Origo 自行编写，非上游内容）：记录上述接触点设计与实测。
 - **⚠️ 使用限制**：在取得上游作者书面授权之前，本仓库**仅限内部使用**，不得对外发布、再分发或商用。
 
 ---

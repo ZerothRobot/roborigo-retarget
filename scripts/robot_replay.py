@@ -49,6 +49,7 @@ from smpl_replay import (
 	apply_link_scales_to_positions,
 	average_quaternions_wxyz,
 	compute_contact_height_offsets,
+	compute_contact_point_offset_in_anchor_frame,
 	compute_leg_displacement_scale,
 	compute_link_geometry_from_positions,
 	compute_link_scale_factors,
@@ -58,6 +59,7 @@ from smpl_replay import (
 	derive_leg_body_chain_from_links,
 	format_progress_line,
 	iter_progress,
+	load_contact_points_config,
 	load_key_frame_config,
 	load_path_config,
 	load_robot_links_config,
@@ -435,6 +437,7 @@ def append_target_contact_keypoints(
 	contact_name_to_body = {
 		canonicalize_contact_name(body_name): body_name for body_name in target_contact_links
 	}
+	contact_points = load_contact_points_config(target_robot_config_path, target_robot_mjcf_path)
 	anchor_specs = (
 		("left_foot_end", "left_calf"),
 		("right_foot_end", "right_calf"),
@@ -447,9 +450,6 @@ def append_target_contact_keypoints(
 	extra_names: list[str] = []
 
 	for contact_name, anchor_link_name in anchor_specs:
-		target_body_name = contact_name_to_body.get(contact_name)
-		if target_body_name is None:
-			continue
 		if anchor_link_name not in target_robot_links:
 			raise ValueError(f"Missing target robot link required for extra contact keypoints: {anchor_link_name}")
 		anchor_body_name = target_robot_links[anchor_link_name][1]
@@ -457,15 +457,32 @@ def append_target_contact_keypoints(
 		anchor_positions = keypoints[:, anchor_idx, :]
 		anchor_quaternions = keypoint_quaternions[:, anchor_idx, :]
 		anchor_raw_quat = anchor_raw_quaternions[:, anchor_idx, :]
-		local_offset = compute_robot_body_local_offset(
-			target_robot_mjcf_path,
-			anchor_body=anchor_body_name,
-			target_body=target_body_name,
-		)
+
+		# contact_points 优先：接触点允许直接挂在锚点 body 上（Origo 的足底即踝体上的一点）
+		if contact_name in contact_points:
+			target_body_name, target_local_offset = contact_points[contact_name]
+			local_offset = compute_contact_point_offset_in_anchor_frame(
+				target_robot_mjcf_path,
+				anchor_body=anchor_body_name,
+				target_body=target_body_name,
+				target_local_offset=target_local_offset,
+			)
+			extra_name = contact_name
+		else:
+			target_body_name = contact_name_to_body.get(contact_name)
+			if target_body_name is None:
+				continue
+			local_offset = compute_robot_body_local_offset(
+				target_robot_mjcf_path,
+				anchor_body=anchor_body_name,
+				target_body=target_body_name,
+			)
+			extra_name = target_body_name
+
 		world_offset = quat_rotate_vectors_wxyz(anchor_raw_quat, local_offset)
 		extra_positions.append(anchor_positions + world_offset)
 		extra_quaternions.append(anchor_quaternions)
-		extra_names.append(target_body_name)
+		extra_names.append(extra_name)
 
 	if not extra_positions:
 		return keypoints, keypoint_quaternions, extra_names
