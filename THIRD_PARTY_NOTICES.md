@@ -76,6 +76,14 @@
 - **⚠️ 注意**：NC 禁止商业使用；**ND 禁止演绎**，而「重定向到 G1」本身已构成演绎作品，
   因此**这些 CSV 不宜对外分发**，仅限内部研究使用。
 
+### DroidUpE1_mjlab E1 AMP 动作数据
+
+- **来源项目**：<https://github.com/Anwei-Saw/DroidUpE1_mjlab>
+- **位置**：迁移输入目录由 `tools/migrate_e1_to_origo.py` 的 `--source-dir` 参数指定；本仓库不复制源数据。
+- **用途**：作为 E1 源机器人动作输入，使用本仓库的 Origo 重定向算法转换为 `origo-rl-mjlab` 的 AMP 动作资产。
+- **致谢**：感谢 DroidUpE1_mjlab 项目作者公开数据集、训练框架及相关实现。
+- **许可证**：以来源项目及其所包含数据的实际许可证和使用条款为准。使用、修改或再分发前应核对来源项目当前条款；本仓库不对来源项目的许可范围作额外解释。
+
 ### AMASS / ACCAD
 
 - **位置**：`dataset/ACCAD/`（2 个 `.npz`：`Form_1_stageii.npz`、`C17_-_run_change_direction_stageii.npz`）

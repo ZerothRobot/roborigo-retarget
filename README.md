@@ -19,6 +19,8 @@
 > 如需对外发布、再分发或商用，**必须先取得上游作者的书面授权**。
 > 完整的来源、修改清单与数据集许可，见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 
+E1 AMP 动作数据来源于 **[Anwei-Saw/DroidUpE1_mjlab](https://github.com/Anwei-Saw/DroidUpE1_mjlab)**。本仓库使用其中的 E1 动作数据作为源机器人动作，经过 Origo 重定向算法转换后，供 `origo-rl-mjlab` 的 AMP 训练使用。感谢 DroidUpE1_mjlab 项目作者提供数据集、训练框架与公开实现。数据集迁移流程见 [`docs/e1-origo-migration.md`](docs/e1-origo-migration.md)，数据来源与使用限制见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
+
 上游的算法文档（逐链缩放、膝盖弯曲、接触检测、自适应高度、足端防滑等机制）已完整保留在
 [`docs/retargeting-zh.md`](docs/retargeting-zh.md)（中文）与
 [`docs/retargeting-en.md`](docs/retargeting-en.md)（英文），插图在 `docs/figures/`。
@@ -73,13 +75,16 @@ origo-retarget/
 ├── bash/
 │   ├── retarget_from_robot.sh    # 源机器人动作 → 目标机器人（一键）
 │   └── retarget_from_smplx.sh    # SMPL-X 人体动作 → 目标机器人（一键）
+├── tools/
+│   └── migrate_e1_to_origo.py   # E1 AMP → Origo AMP 批量迁移
 ├── tool/
 │   ├── render_compare.py         # 多个目标机器人并排渲染成 MP4 / 抽帧拼图（人工校验）
 │   └── motion_metrics.py         # 足底高度 / IK 残差 / 限位统计（定量校验）
 ├── docs/
 │   ├── retargeting-zh.md         # 上游算法文档（中文）
 │   ├── retargeting-en.md         # 上游算法文档（英文）
-│   └── contact-points-zh.md      # 目标侧接触点（contact_points）设计与实测
+│   ├── contact-points-zh.md      # 目标侧接触点（contact_points）设计与实测
+│   └── e1-origo-migration.md    # E1 AMP 动作迁移至 Origo 的流程
 ├── asset/
 │   ├── robot/
 │   │   ├── g1_description/       # Unitree G1（源机器人）
