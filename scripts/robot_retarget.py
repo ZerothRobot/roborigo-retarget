@@ -107,6 +107,7 @@ class RobotRetarget:
         contact_body_names: list | tuple | dict | None = None,
         contact_position_cost: float = 10.0,
         contact_points: dict | None = None,
+        ground_clearance_m: float | None = None,
     ):
         self.xml_file = model_path
         self.keypoint_path = keypoint_path
@@ -120,6 +121,7 @@ class RobotRetarget:
         self.contact_body_names = self._normalize_contact_body_names(contact_body_names)
         self.contact_points = contact_points or {}
         self.contact_position_cost = float(contact_position_cost)
+        self.ground_clearance_m = None if ground_clearance_m is None else float(ground_clearance_m)
         self.verbose = verbose
         self.solver = solver
         self.human_body_to_task = {}
@@ -751,6 +753,86 @@ class RobotRetarget:
             if viewer is not None:
                 viewer.close()
     
+    def _foot_geometry_entries(self):
+        """收集足端视觉 geom，用于落地校正。"""
+        names = set()
+        for spec in self.contact_points.values():
+            body = self._resolve_contact_point_body(spec)
+            if body:
+                names.add(body)
+        for key, entry in (self.ik_match_table or {}).items():
+            if "calf" in str(key) or "foot" in str(key) or "ankle" in str(key):
+                names.add(str(entry[0]))
+        names.update(str(name) for name in self.contact_body_names if "foot" in str(name) or "toe" in str(name) or "ankle" in str(name))
+        body_ids = set()
+        for name in names:
+            body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, name)
+            if body_id >= 0:
+                body_ids.add(int(body_id))
+        entries = []
+        for geom_id in range(self.model.ngeom):
+            if int(self.model.geom_bodyid[geom_id]) not in body_ids:
+                continue
+            if self.model.geom_contype[geom_id] != 0 or self.model.geom_conaffinity[geom_id] != 0:
+                continue
+            geom_type = int(self.model.geom_type[geom_id])
+            if geom_type == int(mujoco.mjtGeom.mjGEOM_MESH):
+                mesh_id = int(self.model.geom_dataid[geom_id])
+                start = int(self.model.mesh_vertadr[mesh_id])
+                count = int(self.model.mesh_vertnum[mesh_id])
+                payload = np.asarray(self.model.mesh_vert[start:start + count], dtype=np.float64)
+            elif geom_type == int(mujoco.mjtGeom.mjGEOM_SPHERE):
+                payload = float(self.model.geom_size[geom_id][0])
+            elif geom_type in (int(mujoco.mjtGeom.mjGEOM_CAPSULE), int(mujoco.mjtGeom.mjGEOM_CYLINDER)):
+                payload = (float(self.model.geom_size[geom_id][0]), float(self.model.geom_size[geom_id][1]))
+            elif geom_type == int(mujoco.mjtGeom.mjGEOM_BOX):
+                payload = np.asarray(self.model.geom_size[geom_id], dtype=np.float64)
+            else:
+                continue
+            entries.append((geom_id, geom_type, payload))
+        return entries
+
+    @staticmethod
+    def _geom_lowest_z(data, geom_id, geom_type, payload):
+        rot = data.geom_xmat[geom_id].reshape(3, 3)
+        center_z = float(data.geom_xpos[geom_id][2])
+        if geom_type == int(mujoco.mjtGeom.mjGEOM_MESH):
+            return float((center_z + payload @ rot[2, :]).min())
+        if geom_type == int(mujoco.mjtGeom.mjGEOM_SPHERE):
+            return center_z - float(payload)
+        if geom_type == int(mujoco.mjtGeom.mjGEOM_CAPSULE):
+            radius, half_length = payload
+            return center_z - abs(rot[2, 2]) * half_length - radius
+        if geom_type == int(mujoco.mjtGeom.mjGEOM_CYLINDER):
+            radius, half_length = payload
+            return center_z - abs(rot[2, 2]) * half_length - radius * float(np.sqrt(max(0.0, 1.0 - rot[2, 2] ** 2)))
+        if geom_type == int(mujoco.mjtGeom.mjGEOM_BOX):
+            return center_z - float(np.abs(rot[2, :]) @ payload)
+        return float("nan")
+
+    def _apply_ground_clearance(self, result):
+        """把足端最低点抬到地面以上；只改根节点 z，不改关节。"""
+        if self.ground_clearance_m is None:
+            return result
+        geoms = self._foot_geometry_entries()
+        if not geoms:
+            return result
+        data = self.configuration.data
+        raw = np.zeros(result.shape[0], dtype=np.float64)
+        for index in range(result.shape[0]):
+            data.qpos[:] = result[index]
+            mujoco.mj_forward(self.model, data)
+            lowest = min(self._geom_lowest_z(data, geom_id, geom_type, payload) for geom_id, geom_type, payload in geoms)
+            raw[index] = max(0.0, float(self.ground_clearance_m) - lowest)
+        if not np.any(raw > 1e-9):
+            return result
+        corrected = raw
+        result = result.copy()
+        result[:, 2] += corrected
+        if self.verbose:
+            print(f"[ground clearance] corrected {int(np.count_nonzero(corrected > 1e-9))} frames, max lift {float(corrected.max()):.4f} m")
+        return result
+
     def save_results_as_csv(self, output_path):
         if len(self.result_pos) == 0:
             raise ValueError("No retarget results to save. Run retarget() first.")
@@ -761,6 +843,8 @@ class RobotRetarget:
             raise ValueError(
                 f"result_pos shape must be [num_frame, num_joint>=7], got {result.shape}"
             )
+
+        result = self._apply_ground_clearance(result)
 
         # Reorder the first-7-column quaternion from wxyz (cols 3..6) to xyzw
         result_xyzw = result.copy()
@@ -816,6 +900,7 @@ if  __name__ == "__main__":
             for field_name in RobotRetarget.LEGACY_CONTACT_CONFIG_TO_NAMES
         }
     contact_points = config.get("contact_points")
+    ground_clearance_m = config.get("ground_clearance_m")
     contact_position_cost = config.get("contact_pos_fixed_factor", 10.0)
     
     robot_retarget = RobotRetarget(
@@ -829,6 +914,7 @@ if  __name__ == "__main__":
         contact_body_names=contact_body_names,
         contact_position_cost=contact_position_cost,
         contact_points=contact_points,
+        ground_clearance_m=ground_clearance_m,
     )
 
     robot_retarget.retarget()

@@ -225,7 +225,54 @@ python tool/motion_metrics.py --motion dance1_subject2_from_g1 --robots g1 origo
 python tool/motion_metrics.py --motion Form_1_stageii --robots g1 origo --json out.json
 ```
 
+### 6）足底落地校正
+
+`config/robot/origo.yaml` 的 `ground_clearance_m: 0.0` 在 IK 完成后执行落地校正：
+
+- 逐帧用 MuJoCo 计算足端视觉网格最低点；
+- 只调整根节点 `z`，不改关节角、IK 结果或其他 CSV 列；
+- 目标为足底最低点不低于 `ground_clearance_m`；
+- g1 不配置该字段，输出保持逐位不变。
+
+该校正用于消除接触锁定只约束踝体位置、足端网格仍可能因足部俯仰低于地面的残留穿地。
+校正后可用 `tool/motion_metrics.py` 复核 `sole_min_m` 与接触相足底高度。
+
 ---
+
+## 可复现任务与 Web 预览接口
+
+仓库新增 `src/origo_retarget/` 作为可复用 Python 包，脚本入口仍放在 `scripts/`：
+
+| 模块 / 脚本 | 职责 |
+|---|---|
+| `origo_retarget.motion` | 源动作发现、CSV/NPZ 校验、CSV 读取与机器人识别 |
+| `origo_retarget.preview` | 生成 Web 三维回放 payload：关节顺序、帧、limit、NaN/越限帧、指标 |
+| `origo_retarget.pipeline` | replay → retarget → metrics 的无头编排与 `report.json` |
+| `scripts/retarget_task.py` | 调用 `origo_retarget.pipeline` 的任务入口 |
+| `scripts/list_sources.py` | 列出可批量重定向的源动作文件 |
+| `scripts/preview_payload.py` | 输出 Web 三维回放 payload |
+| `scripts/validate_source.py` | 校验源 CSV / SMPL-X NPZ 是否为动作序列 |
+
+这些入口只依赖标准库或本仓库现有环境，不依赖工作台：
+
+```bash
+python scripts/validate_source.py --workspace /path/to/Zeroth-Origo \
+  --path dataset/ACCAD/Form_1_stageii.npz --source-type smplx
+python scripts/preview_payload.py --workspace /path/to/Zeroth-Origo \
+  --motion output_data/robot_motion/walk_origo.csv --fps 30
+```
+
+`preview_payload.py` 输出：
+
+- `joint_names` 与 `joint_limits`；
+- `frames: [{index, root_pos, root_quat, joints}]`；
+- `issues: nan_frames / limit_violations / issue_frames`；
+- 可选 `metrics`（由 `tool/motion_metrics.py --json` 生成）；
+- 可选 `source` 关键点骨架（由重定向关键点 PKL 生成）。
+
+工作台只调用这些入口并渲染 payload，不在工作流中重复实现关节顺序、CSV 布局或指标口径。完整契约见 [`docs/web-preview.md`](docs/web-preview.md)。
+
+`validate_source.py` 会拒绝 `asset/smplx/SMPLX_NEUTRAL.npz` 等人体模型文件，要求 SMPL-X 动作 NPZ 包含 `trans`、`root_orient`、`pose_body`；机器人源要求 CSV 首行为数值且至少 8 列。
 
 ## 依赖
 

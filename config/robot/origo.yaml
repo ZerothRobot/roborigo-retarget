@@ -129,6 +129,10 @@ contact_links: [left_ankle_roll_link, right_ankle_roll_link]
 # 接触点只用于「接触相最低点对齐」与接触锁定，不参与 ik_match_table；手部接触
 # （left_hand / right_hand）在 Origo 上没有对应体，故意不声明。
 # -----------------------------------------------------------------------------
+# 重定向后处理：把足端视觉网格最低点抬到该高度以上（米）。0 表示贴地不穿地；
+# 只修改根节点 z，不改关节角与 CSV 其他列。g1 不配置此项，保持逐位不变。
+ground_clearance_m: 0.0
+
 contact_points:
   left_foot_end: {geom: left_ankle_roll_link_collision_0}
   left_toe: {geom: left_ankle_roll_link_collision_2}

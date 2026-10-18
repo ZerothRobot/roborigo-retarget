@@ -174,3 +174,23 @@ git show e3eae8a:config/robot/origo.yaml > /tmp/origo_before_fix.yaml
 3. 两条路线均无 NaN、无关节越限；
 4. `tool/render_compare.py` 渲染复核接触相无可见穿地
    （`output_data/preview/origo_foot_check.png`、`form1_smplx_sheet.png`）。
+
+---
+
+## 6. 落地校正（ground_clearance_m）
+
+接触锁定只约束踝体位置，足端网格在足部俯仰时仍可能低于地面。为消除残留穿地，
+`config/robot/origo.yaml` 增加：
+
+```yaml
+ground_clearance_m: 0.0
+```
+
+`scripts/robot_retarget.py::save_results_as_csv` 在 IK 完成后逐帧执行：
+
+1. 用 MuJoCo `mj_forward` 求足端视觉 geom 的世界系最低 z；
+2. 计算 `max(0, ground_clearance_m - min_z)`；
+3. 只把该偏移加到根节点 z，不改变关节角；
+4. 写入 CSV 后由 `motion_metrics.py` 复核。
+
+该步骤是后处理，不改变 IK 求解本身；g1 不配置该字段，输出保持逐位不变。

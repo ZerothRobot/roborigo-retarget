@@ -43,6 +43,7 @@ preview = [
 Upstream = "https://github.com/ccrpRepo/robot_retargeter"
 
 [tool.setuptools]
-# 本仓库以脚本方式运行（python scripts/xxx.py），不发布可导入的包，
-# 安装本仓库只是为了拉齐依赖，因此包列表为空。
-packages = []
+# 重定向算法仍以 scripts/ 运行；origo_retarget 只承载可复用的动作、
+# 预览和流水线编排逻辑，供工作流和其他调用方使用。
+package-dir = {"" = "src"}
+packages = ["origo_retarget"]
