@@ -36,13 +36,13 @@ def set_legacy_joint_friction_checked(
     max_error = float(torch.max(torch.abs(checked - value)).item())
     if not torch.isfinite(checked).all() or max_error > atol:
         raise RuntimeError(
-            "EDU3 legacy friction gate FAILED: "
+            "ORIGO legacy friction gate FAILED: "
             f"requested={value}, max_error={max_error:.9g}, "
             f"before_range=({before.min().item():.6g},{before.max().item():.6g}), "
             f"after_range=({after.min().item():.6g},{after.max().item():.6g})"
         )
     print(
-        "EDU3_LEGACY_FRICTION_GATE=PASS "
+        "ORIGO_LEGACY_FRICTION_GATE=PASS "
         f"envs={selected_envs.numel()} joints={joint_ids.numel()} "
         f"requested={value:.6g} before_min={before.min().item():.6g} "
         f"before_max={before.max().item():.6g} after_min={after.min().item():.6g} "

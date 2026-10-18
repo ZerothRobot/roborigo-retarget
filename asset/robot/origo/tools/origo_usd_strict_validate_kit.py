@@ -11,7 +11,7 @@ from pxr import Usd, UsdPhysics
 
 ROOT = Path(__file__).resolve().parents[1]
 manifest = json.loads((ROOT / "asset_manifest.json").read_text(encoding="utf-8"))
-stage = Usd.Stage.Open(str(ROOT / "usd" / "edu3_nqj13_trainable_fullbody.usd"))
+stage = Usd.Stage.Open(str(ROOT / "usd" / "origo_body_trainable_fullbody.usd"))
 if stage is None:
     raise RuntimeError("Cannot open final USD")
 
@@ -44,8 +44,8 @@ for name, expected in manifest["limits"].items():
         "velocity": math.radians(float(prim.GetAttribute("physxJoint:maxJointVelocity").Get())),
         "legacy": float(prim.GetAttribute("physxJoint:jointFriction").Get()),
         "drive_damping": float(prim.GetAttribute("drive:angular:physics:damping").Get()),
-        "coulomb": float(prim.GetAttribute("edu3:measuredCoulombFrictionNm").Get()),
-        "viscous": float(prim.GetAttribute("edu3:measuredViscousDampingNmSecPerRad").Get()),
+        "coulomb": float(prim.GetAttribute("orig:measuredCoulombFrictionNm").Get()),
+        "viscous": float(prim.GetAttribute("orig:measuredViscousDampingNmSecPerRad").Get()),
     }
     for key in ("lower", "upper"):
         if not math.isclose(actual[key], expected[key], rel_tol=0.0, abs_tol=1.0e-5):

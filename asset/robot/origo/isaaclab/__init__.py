@@ -1,6 +1,6 @@
-"""EDU3 nqj13 Isaac Lab asset package."""
+"""ORIGO nqj13 Isaac Lab asset package."""
 
-from .edu3_nqj13_trainable_cfg import CONTACT_MATERIAL_CFG, EDU3_NQJ13_TRAINABLE_CFG
+from .origo_trainable_cfg import CONTACT_MATERIAL_CFG, ORIGO_TRAINABLE_CFG
 from .measured_friction_actuator import (
     MeasuredFrictionDelayedPDActuator,
     MeasuredFrictionDelayedPDActuatorCfg,
@@ -8,7 +8,7 @@ from .measured_friction_actuator import (
 
 __all__ = [
     "CONTACT_MATERIAL_CFG",
-    "EDU3_NQJ13_TRAINABLE_CFG",
+    "ORIGO_TRAINABLE_CFG",
     "MeasuredFrictionDelayedPDActuator",
     "MeasuredFrictionDelayedPDActuatorCfg",
 ]

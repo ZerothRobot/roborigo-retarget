@@ -27,7 +27,7 @@ REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_DIR = Path("dataset/e1_amp")
 DEFAULT_E1_XML = Path("asset/robot/e1_description/mjcf/e1.xml")
 DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "origo-rl-mjlab/src/origo_rl_mjlab/assets/motions/origo/amp_omni"
-ORIGO_XML = REPO_ROOT / "asset/robot/origo/mjcf/edu3_nqj13_trainable_fullbody.xml"
+ORIGO_XML = REPO_ROOT / "asset/robot/origo/mjcf/origo.xml"
 ORIGO_JOINT_NAMES = (
     "left_thigh_pitch_joint", "left_thigh_roll_joint", "left_thigh_yaw_joint", "left_knee_joint",
     "left_ankle_pitch_joint", "left_ankle_roll_joint", "right_thigh_pitch_joint", "right_thigh_roll_joint",

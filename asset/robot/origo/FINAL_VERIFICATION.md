@@ -1,10 +1,10 @@
-# EDU3 nqj13 最终资产验收
+# ORIGO nqj13 最终资产验收
 
 验收时间：2026-07-16（Asia/Shanghai）
 
 ## 来源门
 
-- 唯一原始 URDF：`edu3_nqj05.SLDASM.urdf`
+- 唯一原始 URDF：`origo_nqj05.SLDASM.urdf`
 - 原始 SHA256：`e3a444c38e1a975d5fdf66d5121eab74b7e5858da714aff48965aecdfe0439e9`
 - 注册表加工后 URDF：仅比较验证，不作为生成源。
 
@@ -28,14 +28,14 @@
 关键日志：
 
 ```text
-EDU3_MEASURED_FRICTION_MODEL=PASS ...
-EDU3_LEGACY_FRICTION_GATE=PASS envs=16 joints=21 requested=0 before_min=0 before_max=0 after_min=0 after_max=0
-EDU3_ISAACLAB_16ENV_SMOKE=PASS envs=16 joints=21 steps=4
+ORIGO_MEASURED_FRICTION_MODEL=PASS ...
+ORIGO_LEGACY_FRICTION_GATE=PASS envs=16 joints=21 requested=0 before_min=0 before_max=0 after_min=0 after_max=0
+ORIGO_ISAACLAB_16ENV_SMOKE=PASS envs=16 joints=21 steps=4
 ```
 
 ## 同期结构能力探针
 
-`Edu3-RealBody-FricZero-Torque2x-Retrain` 已完成4096env×6000轮并生成 `model_5999.pt`。末100轮均值：
+`Origo-RealBody-FricZero-Torque2x-Retrain` 已完成4096env×6000轮并生成 `model_5999.pt`。末100轮均值：
 
 - feet_air：`0.002621876`（旧50/20/40手刹炉 `0.000625464`，约4.19倍）
 - track_lin：`0.581108`

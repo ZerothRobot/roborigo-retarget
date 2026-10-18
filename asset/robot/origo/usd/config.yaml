@@ -1,6 +1,6 @@
-asset_path: ../urdf/edu3_nqj13_trainable_fullbody.urdf
+asset_path: ../urdf/origo.urdf
 usd_dir: .
-usd_file_name: edu3_nqj13_trainable_fullbody.usd
+usd_file_name: origo_body_trainable_fullbody.usd
 force_usd_conversion: true
 make_instanceable: true
 fix_base: false

@@ -47,7 +47,7 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ROBOT_XML = {
     "g1": "asset/robot/g1_description/mjcf/g1.xml",
-    "origo": "asset/robot/origo/mjcf/edu3_nqj13_trainable_fullbody.xml",
+    "origo": "asset/robot/origo/mjcf/origo.xml",
 }
 
 # 碰撞体在合并场景时统一改判到该渲染组并整组关闭。本工具只做运动学预览，

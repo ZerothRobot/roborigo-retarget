@@ -14,7 +14,7 @@
 # ⚠️ 待确认项集中在文件末尾「DRAFT TODO」一节，未确认前不要用于训练数据生产。
 # =============================================================================
 
-robot_xml_path: "asset/robot/origo/mjcf/edu3_nqj13_trainable_fullbody.xml"
+robot_xml_path: "asset/robot/origo/mjcf/origo.xml"
 verbose: True
 render_debug: False
 keypoints_path: "output_data/keypoints/origo/body_check_001__A548_M_from_g1_keypoints.pkl"

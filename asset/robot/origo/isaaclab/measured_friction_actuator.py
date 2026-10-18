@@ -1,6 +1,6 @@
 """Isaac Lab actuator with measured output-side Coulomb and viscous friction.
 
-The PhysX joint ``friction`` property is unitless and must stay zero for EDU3.
+The PhysX joint ``friction`` property is unitless and must stay zero for ORIGO.
 This explicit model applies the measured quantities in torque units after the
 motor command delay and motor-effort clipping.
 """
@@ -27,7 +27,7 @@ class MeasuredFrictionDelayedPDActuator(DelayedPDActuator):
         if cfg.sign_smoothing_velocity <= 0.0:
             raise ValueError("sign_smoothing_velocity must be positive")
         print(
-            "EDU3_MEASURED_FRICTION_MODEL=PASS "
+            "ORIGO_MEASURED_FRICTION_MODEL=PASS "
             f"joints={','.join(self.joint_names)} "
             f"coulomb_nm={cfg.coulomb_friction_nm:.6g} "
             f"viscous_nm_s_per_rad={cfg.viscous_damping_nm_s_per_rad:.6g} "

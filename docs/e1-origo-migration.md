@@ -12,7 +12,7 @@
 | E1 机器人模型 | 由迁移脚本的 `--e1-xml` 参数指定 |
 | 重定向算法 | `origo-retarget/scripts/robot_replay.py`、`robot_retarget.py` |
 | Origo 重定向配置 | `origo-retarget/config/robot/origo.yaml` |
-| Origo 训练模型 | `origo-retarget/asset/robot/origo/mjcf/edu3_nqj13_trainable_fullbody.xml` |
+| Origo 训练模型 | `origo-retarget/asset/robot/origo/mjcf/origo.xml` |
 | Origo AMP 资产 | `origo-rl-mjlab/src/origo_rl_mjlab/assets/motions/origo/amp_omni/` |
 
 源目录中的 `.npz` 字段为 E1 模型的 `body_pos_w`、`body_quat_w`、`joint_pos` 等数据。重定向流程先将 E1 根位姿和 21 个关节转换为 100 FPS 的 E1 qpos CSV，再经过关键点重放与 Origo IK，最后用 Origo MJCF 前向运动学生成 30 FPS 的 AMP 字段：`fps`、`joint_pos`、`joint_vel`、`body_pos_w`、`body_quat_w`、`body_lin_vel_w`、`body_ang_vel_w`。
@@ -30,6 +30,6 @@
 ## 边界与验收
 
 - 不修改 E1 源数据。
-- 不沿用旧 EDU3 的重定向结果或旧的肘部后处理；Origo 关节零位补偿由当前 Origo 配置处理。
+- 不沿用旧 ORIGO 的重定向结果或旧的肘部后处理；Origo 关节零位补偿由当前 Origo 配置处理。
 - 使用新 Origo MJCF 生成 body 数据，保证与 `origo-rl-mjlab` 的 `ORIGO_JOINT_NAMES` 和 `ORIGO_AMP_BODY_NAMES` 一致。
 - 14 个输入动作均成功生成，且输出可由新 AMP `MotionLoader` 读取。

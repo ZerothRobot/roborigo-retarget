@@ -8,7 +8,7 @@ simulation_app = app_launcher.app
 from pxr import Sdf, Usd, UsdPhysics
 
 ASSET_ROOT = Path(__file__).resolve().parents[1]
-USD = ASSET_ROOT / "usd" / "edu3_nqj13_trainable_fullbody.usd"
+USD = ASSET_ROOT / "usd" / "origo_body_trainable_fullbody.usd"
 stage = Usd.Stage.Open(str(USD))
 if stage is None:
     raise RuntimeError(f"Cannot open {USD}")
@@ -31,10 +31,10 @@ for prim in stage.Traverse():
     if drive_damping:
         drive_damping.Set(0.0)
 
-    prim.CreateAttribute("edu3:measuredCoulombFrictionNm", Sdf.ValueTypeNames.Float, custom=True).Set(coulomb)
-    prim.CreateAttribute("edu3:measuredViscousDampingNmSecPerRad", Sdf.ValueTypeNames.Float, custom=True).Set(viscous)
+    prim.CreateAttribute("orig:measuredCoulombFrictionNm", Sdf.ValueTypeNames.Float, custom=True).Set(coulomb)
+    prim.CreateAttribute("orig:measuredViscousDampingNmSecPerRad", Sdf.ValueTypeNames.Float, custom=True).Set(viscous)
     count += 1
 
 stage.GetRootLayer().Save()
-print(f"EDU3_USD_LEGACY_FRICTION_PATCH=PASS joints={count} legacy=0 drive_damping=0 explicit_si_attrs=1", flush=True)
+print(f"ORIGO_USD_LEGACY_FRICTION_PATCH=PASS joints={count} legacy=0 drive_damping=0 explicit_si_attrs=1", flush=True)
 simulation_app.close()

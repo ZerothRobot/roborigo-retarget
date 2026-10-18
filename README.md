@@ -334,7 +334,7 @@ python tool/motion_metrics.py --motion Form_1_stageii --robots g1 origo --json o
       第 3 阶段需显示器；无显示器时用 `tool/render_compare.py` 离屏复核
       （已渲染 `output_data/preview/form1_smplx_sheet.png`）
 - [x] **本地资产副本与 `origo-description` 对齐（世界放置与场景几何）**：
-      `asset/robot/origo/mjcf/edu3_nqj13_trainable_fullbody.xml` 的根 body 改为
+      `asset/robot/origo/mjcf/origo.xml` 的根 body 改为
       `pos="0 0 0.368"`（默认位形足底落在 `z=0`），并移除 worldbody 中的 `floor` 平面
       （地面由 `multi_robot_visualize` 自行提供）。重跑后 g1 输出逐位不变、
       Origo 输出最大差 0.5°（关节）/ 0.2 mm（根位置），足底接触相中位高度不变

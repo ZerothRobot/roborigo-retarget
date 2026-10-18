@@ -116,15 +116,15 @@
 ### Origo（本项目的目标机器人）
 
 - **位置**：`asset/robot/origo/`
-- **来源**：自有资产，来自 Zeroth 内部的 `edu3_nqj13_trainable_fullbody_v1` 训练化资产包
+- **来源**：自有资产，来自 Zeroth 内部的 `origo_body_trainable_fullbody_v1` 训练化资产包
   （SolidWorks 导出 → URDF/MJCF/USD 加工，含实测 SI 摩擦与阻尼合同）
 - **许可证**：自有，无第三方授权问题；`asset/robot/origo/asset_manifest.json` 记录了源文件 SHA256
 - **与 `origo-description` 的关系**：机器人描述的权威值是
   [`../origo-description/assets/origo`](../origo-description/assets/origo)，本目录是自带的资产副本
-- **副本说明**：本副本的手臂 yaw 限位是旧的对称值 `±0.7854`，
-  而 `origo-description` 已修正为左 `-1.5708 ~ 0.7854`、右 `-0.7854 ~ 1.5708`；
-  两份 `PACKAGE_SHA256SUMS` 是按 Windows 换行（CRLF）生成的，在 Linux 上需先 `tr -d '\r'` 再校验，
-  且其中 `tools/__pycache__/*.pyc` 一条为陈旧条目（源包中同样不存在）。
+- **副本说明**：本副本的 URDF、MJCF、USD 与 22 个 STL 已与
+  `origo-description/assets/origo` 逐字节一致；手臂 yaw 限位同步为
+  左 `-1.5708 ~ 0.7854`、右 `-0.7854 ~ 1.5708`。
+  `PACKAGE_SHA256SUMS` 在当前 Linux 环境重新生成并通过校验。
 
 ---
 

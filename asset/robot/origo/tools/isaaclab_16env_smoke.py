@@ -1,4 +1,4 @@
-"""Fail-closed Isaac Lab smoke test for the EDU3 nqj13 delivery package."""
+"""Fail-closed Isaac Lab smoke test for the ORIGO nqj13 delivery package."""
 
 from pathlib import Path
 import sys
@@ -18,8 +18,8 @@ from isaaclab.utils import configclass
 
 PACKAGE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PACKAGE / "isaaclab"))
-from edu3_legacy_friction_gate import set_legacy_joint_friction_checked
-from edu3_nqj13_trainable_cfg import EDU3_NQJ13_TRAINABLE_CFG
+from origo_legacy_friction_gate import set_legacy_joint_friction_checked
+from origo_trainable_cfg import ORIGO_TRAINABLE_CFG
 
 
 @configclass
@@ -36,7 +36,7 @@ class SceneCfg(InteractiveSceneCfg):
             )
         ),
     )
-    robot = EDU3_NQJ13_TRAINABLE_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
+    robot = ORIGO_TRAINABLE_CFG.replace(prim_path="{ENV_REGEX_NS}/Robot")
 
 
 sim = SimulationContext(sim_utils.SimulationCfg(dt=0.005, device="cuda:0"))
@@ -61,8 +61,8 @@ for _ in range(4):
     scene.update(sim.get_physics_dt())
 
 if not torch.isfinite(robot.data.joint_pos).all():
-    raise RuntimeError("EDU3 Isaac smoke failed: non-finite joint state")
+    raise RuntimeError("ORIGO Isaac smoke failed: non-finite joint state")
 if robot.num_joints != 21:
-    raise RuntimeError(f"EDU3 Isaac smoke failed: joints={robot.num_joints}, expected=21")
-print(f"EDU3_ISAACLAB_16ENV_SMOKE=PASS envs=16 joints={robot.num_joints} steps=4", flush=True)
+    raise RuntimeError(f"ORIGO Isaac smoke failed: joints={robot.num_joints}, expected=21")
+print(f"ORIGO_ISAACLAB_16ENV_SMOKE=PASS envs=16 joints={robot.num_joints} steps=4", flush=True)
 simulation_app.close()
