@@ -243,6 +243,11 @@ python tool/motion_metrics.py --motion Form_1_stageii --robots g1 origo --json o
 需要保留原始 IK 残差时，应同时报告校正前的值；`tool/motion_metrics.py` 的残差基于
 最终 CSV，因此包含根节点 z 校正量。
 
+统一骨架路线的目标接触关键点已改用**世界系足底偏移**（不再用源踝四元数旋转 SMPL 的
+局部偏移）。Cranberry GLB 的最大抬根由 10.92 cm 降到 2.49 cm，BVH 平均抬根由 2.84 cm
+降到 2.04 cm；BVH 剩余的最大 10.89 cm 来自足部俯仰时视觉网格角点低于地面，属于逐脚
+踝高约束的剩余项，不能再靠抬根解决。
+
 ---
 
 ## 可复现任务与 Web 预览接口
@@ -256,7 +261,7 @@ python tool/motion_metrics.py --motion Form_1_stageii --robots g1 origo --json o
 | `origo_retarget.preview` | 生成 Web 三维回放 payload：关节顺序、帧、limit、NaN/越限帧、指标 |
 | `origo_retarget.pipeline` | replay → retarget → metrics 的无头编排与 `report.json` |
 | `scripts/retarget_task.py` | 调用 `origo_retarget.pipeline` 的任务入口 |
-| `scripts/check_regression.py` | 对 `report.json` 做质量门禁：状态、NaN、越限、IK 残差、接触悬空 |
+| `scripts/check_regression.py` | 对 `report.json` 做质量门禁：状态、NaN、越限、IK 残差、接触悬空、单侧接触、关节跳变、根步长/根 z 抖动、跳变分析 |
 | `scripts/list_sources.py` | 列出可批量重定向的源动作文件 |
 | `scripts/preview_payload.py` | 输出 Web 三维回放 payload |
 | `scripts/validate_source.py` | 校验机器人 CSV、SMPL 系或统一骨架 NPZ、BVH 和 GLB / glTF 动作 |
@@ -280,7 +285,12 @@ python scripts/retarget_task.py --source motion.bvh --source-type bvh \
 
 # 质量门禁：任一项超阈值即返回非零
 python scripts/check_regression.py --report output_data/runs/bvh_600_899/report.json \
-  --max-pos-err 0.05 --max-rot-err 20 --max-contact-float 0.03
+  --max-pos-err 0.05 --max-rot-err 20 --max-contact-float 0.03 \
+  --require-both-foot-contacts --max-joint-jump-deg 70 \
+  --max-root-step-deg 90 --max-root-z-jitter 0.05
+# 可选：把跳变分析也纳入门禁（数量与 --report 一一对应）
+python scripts/check_regression.py --report output_data/runs/bvh/report.json \
+  --jump-analysis output_data/runs/bvh/jump_analysis.json --max-jump-events 10
 ```
 
 `preview_payload.py` 输出：
@@ -442,6 +452,23 @@ python scripts/check_regression.py --report output_data/runs/bvh_600_899/report.
       逐帧接触状态
 - [x] **预览依赖进 `.venv`**：`uv pip install imageio imageio-ffmpeg Pillow` 后，
       `.venv/bin/python tool/render_compare.py` 可直接离屏渲染
+- [x] **右侧镜像膝关节限位按侧补偿**：`left_knee_joint [10, 0]`、`right_knee_joint [0, -10]`；
+      右膝范围 `[-70°, 0°]` → `[-70°, -10°]`，不再停在伸直奇异位。BVH 的 >45° 事件
+      12 → 4 次，机器人/SMPL 的 IK 姿态残差 10.68° → 9.15°、14.21° → 14.04°
+- [x] **统一骨架目标接触关键点改世界系足底偏移**：Cranberry GLB 最大抬根 10.92 → 2.49 cm，
+      IK 位置残差 4.08 → 1.46 cm；BVH 平均抬根 2.84 → 2.04 cm，剩余最大 10.89 cm 属足部
+      俯仰角点穿地，需逐脚踝高约束
+- [x] **腿部 posture 权重按源类型启用**：`posture_cost_by_source.bvh` 才加
+      `thigh_yaw` / `ankle_roll`；5 个机器人 CSV 片段（walk/run/jumps/fight/fall）A/B 显示
+      全局加腿部权重使 IK 姿态残差全部变差（walk 5.90→6.71、fight 8.47→9.97），故默认只保留手臂
+- [x] **门禁扩展**：`check_regression.py` 增加单侧足接触、关节帧间跳变、根朝向步长、
+      根 z 二阶差分与跳变分析事件数；v5 四条路线分别用
+      `--require-both-foot-contacts`、`--max-joint-jump-deg 70`、`--max-root-z-jitter 0.05`
+      全部 PASS
+- [x] **自动姿态校准默认值决策**：全帧率 A/B 下关闭校准使 BVH/GLB 的 IK 姿态残差
+      13.76° / 9.31° → 77.99° / 91.00°，故默认保持开启
+- [x] **测试样本许可登记**：`THIRD_PARTY_NOTICES.md` 与 fixture README 增加来源、许可证、
+      是否可再分发；Cranberry GLB 动作资产许可未确认，标记为仅限内部测试
 - [ ] **SMPL 零位对齐（已评估，暂不启用）**：`asset/skeleton/mjcf/skeleton.xml` 的 rest pose
       所有 body 都在 `(0,0,1)`，无有效骨长；用运动低运动帧替代后 300 帧样本的 IK 姿态残差
       13.77° → 85.01°、位置残差 1.32 → 4.04 cm。需要先从 SMPL 模型生成真正的 rest pose

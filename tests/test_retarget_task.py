@@ -81,6 +81,26 @@ class RetargetTaskTest(unittest.TestCase):
       self.assertEqual(retarget.arm_posture_task.cost[arm_dof], 1.0)
       self.assertEqual(retarget.arm_posture_task.cost[torso_dof], 0.0)
 
+  def test_mirrored_knee_limits_are_offset_per_side(self) -> None:
+    root = Path(__file__).resolve().parents[1]
+    config = yaml.safe_load((root / "config/robot/origo.yaml").read_text(encoding="utf-8"))
+    retarget = RobotRetarget.__new__(RobotRetarget)
+    retarget.model = mujoco.MjModel.from_xml_path(str(root / "asset/robot/origo/mjcf/origo.xml"))
+    retarget.joints_limit_offset_degrees = config["joints_limit_offset_degrees"]
+    retarget.verbose = False
+    retarget._apply_joints_limit_offset()
+
+    def joint_range(name: str) -> tuple[float, float]:
+      joint_id = mujoco.mj_name2id(retarget.model, mujoco.mjtObj.mjOBJ_JOINT, name)
+      return tuple(float(value) for value in retarget.model.jnt_range[joint_id])
+
+    left_lower, left_upper = joint_range("left_knee_joint")
+    right_lower, right_upper = joint_range("right_knee_joint")
+    self.assertAlmostEqual(left_lower, 0.1745, places=4)
+    self.assertAlmostEqual(left_upper, 1.2217, places=4)
+    self.assertAlmostEqual(right_lower, -1.2217, places=4)
+    self.assertAlmostEqual(right_upper, -0.1745, places=4)
+
   def test_origo_forearm_tip_is_a_virtual_position_target(self) -> None:
     root = Path(__file__).resolve().parents[1]
     config_path = root / "config/robot/origo.yaml"
@@ -218,6 +238,7 @@ class RetargetTaskTest(unittest.TestCase):
         parser = argparse.ArgumentParser()
         parser.add_argument("--config")
         parser.add_argument("--keypoints-name")
+        parser.add_argument("--posture-profile")
         parser.add_argument("--no-render-debug", action="store_true")
         args = parser.parse_args()
         output = Path("output_data/robot_motion") / f"{args.keypoints_name}_origo.csv"

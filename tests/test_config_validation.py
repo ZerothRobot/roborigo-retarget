@@ -23,6 +23,8 @@ class RobotConfigValidationTest(unittest.TestCase):
         "robot_links: {left_hip: [base_link, left_thigh_roll_link]}\n"
         "ik_match_table: {hips_mean: [base_link, 10, 0]}\n"
         "virtual_frames: {left_forearm_tip: {parent: left_elbow_pitch_link, pos: [0, 0, -0.167]}}\n"
+        "posture_cost: {_arm_: 10.0}\n"
+        "posture_cost_by_source: {bvh: {thigh_yaw_joint: 5.0}}\n"
       ))
       result = validate_robot_config(path, role="target")
       self.assertTrue(result["ok"], result["errors"])

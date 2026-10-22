@@ -62,6 +62,12 @@ def parse_args() -> argparse.Namespace:
             "output_data/keypoints/<config_stem>/<name>_keypoints.pkl"
         ),
     )
+    parser.add_argument(
+        "--posture-profile",
+        type=str,
+        default="default",
+        help="Select an optional posture_cost_by_source profile (e.g. bvh, glb, robot).",
+    )
     render_debug_group = parser.add_mutually_exclusive_group()
     render_debug_group.add_argument(
         "--render-debug",
@@ -1020,7 +1026,11 @@ if  __name__ == "__main__":
     contact_points = config.get("contact_points")
     ground_clearance_m = config.get("ground_clearance_m")
     contact_position_cost = config.get("contact_pos_fixed_factor", 10.0)
-    posture_cost = config.get("posture_cost")
+    posture_cost = dict(config.get("posture_cost") or {})
+    posture_by_source = config.get("posture_cost_by_source") or {}
+    profile_cost = posture_by_source.get(args.posture_profile) or {} if isinstance(posture_by_source, dict) else {}
+    if isinstance(profile_cost, dict):
+        posture_cost.update({str(key): float(value) for key, value in profile_cost.items()})
     virtual_frames = config.get("virtual_frames")
     ik_step_size = config.get("ik_step_size")
     ik_max_iter = int(config.get("ik_max_iter", 50))
@@ -1030,6 +1040,7 @@ if  __name__ == "__main__":
             "[ik] "
             f"step_size={ik_step_size if ik_step_size is not None else 'model.timestep'} "
             f"max_iter={ik_max_iter} convergence_threshold={ik_convergence_threshold} "
+            f"posture_profile={args.posture_profile} "
             f"posture_groups={list((posture_cost or {}).keys())} "
             f"virtual_frames={list((virtual_frames or {}).keys())}"
         )

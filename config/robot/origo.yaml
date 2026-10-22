@@ -20,19 +20,19 @@ render_debug: False
 keypoints_path: "output_data/keypoints/origo/body_check_001__A548_M_from_g1_keypoints.pkl"
 
 # 关节限位补偿：key 是「子串匹配」而非精确关节名
-# （robot_retarget.py::_apply_joints_limit_offset 用 `key in joint_name` 匹配），
-# 因此 knee_joint 会同时命中 left_knee_joint / right_knee_joint。
+# （robot_retarget.py::_apply_joints_limit_offset 用 `key in joint_name` 匹配）。
 #
-# 两个条目的复核结果（dance1_subject2_from_g1，3945 帧）：
-#   knee_joint  [10, 0]：抬升后 Origo 膝关节范围 0 ~ 1.2217 -> 0.1745 ~ 1.2217 rad。
-#     实测把抬升去掉（0）后，全片段 IK 位置残差 0.0213 -> 0.0208 m，接触相足底高度
-#     不变（+0.0139 m），即对结果无实质影响。保留 10°，理由与 g1 相同：膝关节零位是
-#     伸直的（下限 0 即奇异位形），留一点屈膝余量避免 IK 停在奇异点。
-#   elbow_pitch_joint  [20, 0]：g1 的肘零位已屈曲，抬下限是为了留余量；Origo 的肘
-#     零位是伸直的，该偏移等于直接砍掉 20° 行程。实测去掉后全片段 IK 姿态残差
-#     9.60 -> 8.38°，位置残差不变，故改为 0（条目保留，用于记录这一取舍）。
+# ⚠️ Origo 左右膝是镜像限位：左膝伸直位在下限 0，右膝伸直位在上限 0。
+# 原先用同一个 `knee_joint: [10, 0]` 同时抬两侧 lower bound，对右膝等于
+# 把 [-1.2217, 0] 变成 [-1.0472, 0]：伸直位 0 仍然可达，反而砍掉了 10° 屈曲。
+# 实测 BVH 有 658/3945 帧、Cranberry GLB 有 1092/3226 帧右膝停在伸直位 2° 内。
+# 现在按侧分别补偿：
+#   left_knee_joint  [10, 0]：0 ~ 1.2217 -> 0.1745 ~ 1.2217，远离下限奇异；
+#   right_knee_joint [0, -10]：-1.2217 ~ 0 -> -1.2217 ~ -0.1745，远离上限奇异。
+# elbow_pitch_joint 两侧零位都是伸直，偏移 0（条目保留用于记录取舍）。
 joints_limit_offset_degrees:
-  knee_joint: [10.0, 0.0]
+  left_knee_joint: [10.0, 0.0]
+  right_knee_joint: [0.0, -10.0]
   elbow_pitch_joint: [0.0, 0.0]
 
 # 两骨 IK 的膝盖弯曲强度（度）。上游文档建议实用值 15.0。
@@ -175,13 +175,20 @@ contact_pos_fixed_factor: 15.0
 # 姿态正则项：每帧以上一帧关节姿态为参考，抑制冗余 IK 的分支跳变。
 # 键是关节名子串，值是权重；同一关节命中多个键时取最大值。
 # 旧字段 arm_posture_cost 仍兼容，等价于 "_arm_" + "elbow_pitch_joint"。
-# 腿部 yaw / ankle roll 的加入用于压制 BVH 路线的 thigh_yaw 跳变
-# （全片 12 次 >45°，最大 75.6°）；权重先取 5.0，按重跑指标复核。
+#
+# 腿部 yaw / ankle roll 不做全局默认：5 个机器人 CSV 片段（walk/run/jumps/fight/fall）
+# 的 A/B 显示，加入腿部权重后 IK 姿态残差全部变差（walk 5.90→6.71、fight 8.47→9.97、
+# fall 11.46→12.31），位置与接触基本不变，fall 的 >45° 事件还由 2 增至 3。
+# 它只对 BVH 有明显收益（全片 >45° 12→7 次，最大 75.6°→61.8°），因此改为按源类型启用。
 posture_cost:
   "_arm_": 10.0
   "elbow_pitch_joint": 10.0
-  "thigh_yaw_joint": 5.0
-  "ankle_roll_joint": 5.0
+
+# 按源类型追加的 posture 权重；pipeline 通过 --posture-profile 选择。
+posture_cost_by_source:
+  bvh:
+    "thigh_yaw_joint": 5.0
+    "ankle_roll_joint": 5.0
 
 # IK 求解参数：步长默认取模型 timestep（g1 0.002、Origo 0.005），这里显式写出，
 # 便于不同机器人分别标定；收敛阈值作用在加权任务误差之和上。
@@ -371,4 +378,10 @@ key_frame_config:
 #    需要先从 SMPL 模型生成真正的 rest pose，再计算常量偏移。
 # 7. [已评估，不启用] 手臂旋转任务：shoulder/arm 旋转权重 1.0 时 300 帧 BVH 样本的
 #    IK 姿态残差 9.35° -> 53.45°，位置残差 2.91 -> 2.94 cm，故保持位置-only。
+# 8. [已评估，保留默认开启] 自动姿态校准：关闭后 BVH/GLB 的 IK 姿态残差
+#    13.76° / 9.31° -> 77.99° / 91.00°，说明统一骨架的源姿态仍需参考帧对齐；
+#    默认保持开启，用 --no-auto-calibration 做对照。
+# 9. [已按源类型拆分] 腿部 posture 权重：5 个机器人 CSV 片段（walk/run/jumps/fight/fall）
+#    加腿部权重后 IK 姿态残差全部变差、fall 的 >45° 事件 2 -> 3；只对 BVH 有效
+#    （>45° 12 -> 4，最大 75.6° -> 61.7°）。因此只在 posture_cost_by_source.bvh 启用。
 # =============================================================================

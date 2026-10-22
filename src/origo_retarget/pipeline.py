@@ -231,9 +231,13 @@ def main() -> int:
     "ik_max_iter": target_config_data.get("ik_max_iter"),
     "ik_convergence_threshold": target_config_data.get("ik_convergence_threshold"),
   }
-  report["posture_cost"] = target_config_data.get("posture_cost") or (
-    {"arm_posture_cost": target_config_data.get("arm_posture_cost")} if target_config_data.get("arm_posture_cost") else None
+  base_posture = target_config_data.get("posture_cost") or (
+    {"arm_posture_cost": target_config_data.get("arm_posture_cost")} if target_config_data.get("arm_posture_cost") else {}
   )
+  profile_posture = (target_config_data.get("posture_cost_by_source") or {}).get(args.source_type, {})
+  merged_posture = {**base_posture, **(profile_posture if isinstance(profile_posture, dict) else {})}
+  report["posture_cost"] = merged_posture or None
+  report["posture_profile"] = args.source_type
   report["virtual_frames"] = sorted((target_config_data.get("virtual_frames") or {}).keys())
   model_file = None
   if args.source_type == "smplx":
@@ -322,6 +326,7 @@ def main() -> int:
     "motion_csv": str(motion_csv),
     "metrics_path": str(metrics_path),
     "auto_calibration_requested": bool(args.auto_calibration) if args.source_type != "robot" else None,
+    "posture_profile": args.source_type,
   })
 
   if args.source_type == "robot":
@@ -359,7 +364,7 @@ def main() -> int:
     print(f"REPORT_PATH={report_path}", flush=True)
     return 0
 
-  retarget = [str(python), "scripts/robot_retarget.py", "--config", str(target_config), "--keypoints-name", keypoint_stem, "--no-render-debug"]
+  retarget = [str(python), "scripts/robot_retarget.py", "--config", str(target_config), "--keypoints-name", keypoint_stem, "--no-render-debug", "--posture-profile", args.source_type]
   code = _run_stage("retarget", retarget, root, report, report["stages"])
   if code != 0:
     return fail(f"IK 重定向失败，退出码 {code}")

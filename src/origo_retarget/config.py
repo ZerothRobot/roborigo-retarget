@@ -38,6 +38,7 @@ KNOWN_ROBOT_CONFIG_KEYS = {
     "ground_clearance_max_drop_m",
     "arm_posture_cost",
     "posture_cost",
+    "posture_cost_by_source",
     "ik_step_size",
     "ik_max_iter",
     "ik_convergence_threshold",
@@ -104,14 +105,27 @@ def _validate_ik_match_table(data: dict[str, Any], errors: list[str]) -> None:
 
 def _validate_posture_cost(data: dict[str, Any], errors: list[str]) -> None:
     value = data.get("posture_cost")
-    if value is None:
+    if value is not None:
+        if not isinstance(value, dict):
+            errors.append("posture_cost 必须是映射")
+        else:
+            for name, weight in value.items():
+                if not isinstance(name, str) or not _is_number(weight) or weight < 0:
+                    errors.append(f"posture_cost.{name} 必须是非负数值")
+
+    by_source = data.get("posture_cost_by_source")
+    if by_source is None:
         return
-    if not isinstance(value, dict):
-        errors.append("posture_cost 必须是映射")
+    if not isinstance(by_source, dict):
+        errors.append("posture_cost_by_source 必须是映射")
         return
-    for name, weight in value.items():
-        if not isinstance(name, str) or not _is_number(weight) or weight < 0:
-            errors.append(f"posture_cost.{name} 必须是非负数值")
+    for profile, weights in by_source.items():
+        if not isinstance(profile, str) or not isinstance(weights, dict):
+            errors.append(f"posture_cost_by_source.{profile} 必须是 关节->权重 映射")
+            continue
+        for name, weight in weights.items():
+            if not isinstance(name, str) or not _is_number(weight) or weight < 0:
+                errors.append(f"posture_cost_by_source.{profile}.{name} 必须是非负数值")
 
 
 def _validate_contact_points(data: dict[str, Any], errors: list[str]) -> None:

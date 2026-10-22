@@ -1264,6 +1264,7 @@ def append_robot_foot_keypoints(
 	robot_links: dict[str, tuple[str, str]],
 	robot_config_path: Path,
 	robot_mjcf_path: Path,
+	world_contact_offsets: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, list[str]]:
 	target_contact_links = load_yaml_body_list_config(robot_config_path, "contact_links")
 	contact_name_to_body = {
@@ -1310,7 +1311,12 @@ def append_robot_foot_keypoints(
 			)
 			extra_name = target_body_name
 
-		world_offset = quat_rotate_vectors_wxyz(anchor_quaternions, local_offset)
+		if world_contact_offsets:
+			# 统一骨架的足骨局部坐标左右不保证同向；接触高度参考改用世界系偏移，
+			# 只保留接触点相对踝体的竖直/前后/横向位置，不再随源足四元数翻转。
+			world_offset = np.broadcast_to(local_offset, anchor_positions.shape)
+		else:
+			world_offset = quat_rotate_vectors_wxyz(anchor_quaternions, local_offset)
 		extra_positions.append(anchor_positions + world_offset)
 		extra_quaternions.append(anchor_quaternions)
 		extra_names.append(extra_name)
@@ -2988,6 +2994,7 @@ def main() -> None:
 		robot_links=robot_links,
 		robot_config_path=robot_config_path,
 		robot_mjcf_path=robot_mjcf_path,
+		world_contact_offsets=unified_motion,
 	)
 	leg_displacement_scale, robot_leg_length, skeleton_leg_length = compute_leg_displacement_scale(
 		robot_link_lengths=robot_link_lengths,

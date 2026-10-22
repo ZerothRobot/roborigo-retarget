@@ -68,9 +68,10 @@
       `scripts/robot_retarget.py` 支持把虚拟参考点在运行期作为 MuJoCo site 加入内存模型。
       `asset/robot/origo/mjcf/origo.xml` 因此不再私加 `forearm_tip` body，与
       `origo-description` 保持逐字节一致。
-  19. `scripts/robot_retarget.py` 新增 `posture_cost`（按关节名子串分组的姿态正则）、
-      `ik_step_size` / `ik_max_iter` / `ik_convergence_threshold`，以及接触感知的
-      `ground_clearance_contact_aware` / `ground_clearance_max_drop_m`。
+  19. `scripts/robot_retarget.py` 新增 `posture_cost` / `posture_cost_by_source`
+      （按关节名子串分组的姿态正则，可按源类型启用）、`ik_step_size` / `ik_max_iter` /
+      `ik_convergence_threshold`，以及接触感知的 `ground_clearance_contact_aware` /
+      `ground_clearance_max_drop_m`。
   20. 新增 `src/origo_retarget/config.py`（配置结构校验）、`scripts/check_regression.py`
       （质量门禁）；`src/origo_retarget/pipeline.py` 增加源文件 / 配置 / 模型 SHA-256 与
       `origo-description` commit 记录。
@@ -79,6 +80,14 @@
       现在裁剪关键点与 CSV，并按 stride 折算导出帧率。
   22. `tool/motion_metrics.py` 增加关键点肘内角与 Origo 可达范围对比（`arm_reach_*`）；
       `scripts/record_retarget_diagnostic.py` 增加 3/4 视角、相机高度与逐帧接触状态显示。
+  23. `config/robot/origo.yaml` 的膝关节限位补偿改为按侧配置
+      （`left_knee_joint [10, 0]` / `right_knee_joint [0, -10]`），避免右侧镜像关节在
+      抬 lower bound 时仍停在伸直奇异位。
+  24. `scripts/smpl_replay.py::append_robot_foot_keypoints` 增加 `world_contact_offsets`；
+      统一骨架的目标侧足端关键点改用世界系足底偏移，不再用源踝四元数旋转 SMPL 局部偏移。
+  25. `scripts/check_regression.py` 增加单侧足接触、关节帧间跳变、根朝向步长、根 z 二阶
+      差分与 `jump_analysis.json` 事件数检查；`tests/fixtures/source_motions/` 的来源与
+      许可登记补充到本文件与 fixture README。
 - **⚠️ 使用限制**：在取得上游作者书面授权之前，本仓库**仅限内部使用**，不得对外发布、再分发或商用。
 
 ---
@@ -119,6 +128,23 @@
   条款见 <https://bones.studio/info/seed-license>；面向学术非商用用户，或年营收低于 100 万美元的公司
 - **说明**：原始格式（根节点欧拉角/厘米、关节角度制）需先用 `scripts/convert_bones_to_lafan1.py`
   转换成本项目要求的 LAFAN1 格式。
+
+### 测试样本（tests/fixtures/source_motions）
+
+测试样本只用于解析、重定向和诊断回归，**不对外分发**。逐文件来源与许可如下：
+
+| 文件 | 来源 | 许可证 / 状态 |
+|---|---|---|
+| `LAFAN/dance1_subject2.bvh` | 复制自 `Roboparty/human-humanoid-tools` 的 `assets/motions/mimic/LAFAN/`，原始数据为 Ubisoft LAFAN1 | LAFAN1 **CC BY-NC-ND 4.0**；仅限内部非商业研究，不再分发 |
+| `GLB/cranberry.glb` | 复制自 `Roboparty/human-humanoid-tools` 的 `assets/motions/mimic/GLB/` | 该仓库代码为 Apache-2.0，但**未单独声明该动作资产的许可证**；状态**未确认**，仅限内部测试，不再分发 |
+| `SMPLX/Form_1_stageii.npz` | 复制自本仓库 `dataset/ACCAD/`，原始数据为 AMASS / ACCAD | AMASS 自有许可，**仅限非商业研究**；SMPL-X 模型权重未随仓库分发 |
+| `robot/dance1_subject2_g1.csv` | 复制自本仓库 `dataset/lafan1_g1/`，LAFAN1 重定向到 G1 的结果 | LAFAN1 **CC BY-NC-ND 4.0**；仅限内部研究，不再分发 |
+
+**⚠️ 处理要求**：
+
+1. 在取得明确授权前，上述 fixture 不得随公开发行版或对外镜像分发；
+2. Cranberry GLB 的动作资产许可未确认，若后续无法确认，应替换为合成样本或改为下载脚本；
+3. 新增 fixture 必须在此表登记来源、许可证和是否可再分发。
 
 ---
 
