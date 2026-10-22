@@ -50,9 +50,10 @@ for name, expected in manifest["limits"].items():
     for key in ("lower", "upper"):
         if not math.isclose(actual[key], expected[key], rel_tol=0.0, abs_tol=1.0e-5):
             errors.append(f"{name} {key} {actual[key]} != {expected[key]}")
-    for key in ("effort", "velocity"):
-        if not math.isclose(actual[key], expected[key], rel_tol=0.0, abs_tol=1.0e-4):
-            errors.append(f"{name} {key} {actual[key]} != {expected[key]}")
+    if not math.isclose(actual["effort"], expected["effort_limit"], rel_tol=0.0, abs_tol=1.0e-4):
+        errors.append(f"{name} hardware effort {actual['effort']} != {expected['effort_limit']}")
+    if not math.isclose(actual["velocity"], expected["velocity"], rel_tol=0.0, abs_tol=1.0e-4):
+        errors.append(f"{name} velocity {actual['velocity']} != {expected['velocity']}")
     if abs(actual["legacy"]) > 1.0e-8 or abs(actual["drive_damping"]) > 1.0e-8:
         errors.append(f"{name} legacy={actual['legacy']} drive_damping={actual['drive_damping']}")
     if not math.isclose(actual["coulomb"], expected["coulomb_friction_nm"], rel_tol=0.0, abs_tol=1.0e-6):

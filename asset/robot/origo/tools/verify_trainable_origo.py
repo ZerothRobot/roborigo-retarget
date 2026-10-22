@@ -11,7 +11,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 
 import build_trainable_origo as build_contract
-from build_trainable_origo import ANKLE_LINK_OFFSETS, ANKLE_PATCH, AXIS_OVERRIDES, JOINT_MAP, LIMITS, LINK_MAP, armature
+from build_trainable_origo import ANKLE_LINK_OFFSETS, ANKLE_PATCH, AXIS_OVERRIDES, JOINT_MAP, LINK_MAP, armature
 
 
 def vec(text: str) -> list[float]:
@@ -58,7 +58,9 @@ def main() -> None:
     ap.add_argument("--reference", type=Path, required=True)
     ap.add_argument("--package", type=Path, required=True)
     ap.add_argument("--report", type=Path, required=True)
+    ap.add_argument("--description-root", type=Path, default=build_contract._default_description_root())
     args = ap.parse_args()
+    build_contract.configure_description_contract(args.description_root.resolve())
     raw = ET.parse(args.raw).getroot()
     ref = ET.parse(args.reference).getroot()
     gen = ET.parse(args.package / "urdf" / "origo.urdf").getroot()
@@ -122,7 +124,7 @@ def main() -> None:
         if not close_vec(gj.find("axis").attrib["xyz"], expected_axis, 1e-10): errors.append(f"axis mismatch: {new}")
         if not close_vec(gj.find("origin").attrib["xyz"], vj.find("origin").attrib["xyz"]): errors.append(f"reference origin mismatch: {new}")
         if not close_vec(gj.find("axis").attrib["xyz"], vj.find("axis").attrib["xyz"]): errors.append(f"reference axis mismatch: {new}")
-        lo, hi, effort, velocity = LIMITS[new]
+        lo, hi, effort, velocity = build_contract.LIMITS[new]
         lim = gj.find("limit").attrib
         actual = tuple(float(lim[k]) for k in ("lower", "upper", "effort", "velocity"))
         if any(abs(a-b) > 1e-8 for a, b in zip(actual, (lo, hi, effort, velocity))): errors.append(f"limit contract mismatch: {new}")
@@ -138,13 +140,16 @@ def main() -> None:
     if set(mj_joints) != set(gen_joints): errors.append("MJCF joint name set mismatch")
     if set(motors) != set(gen_joints): errors.append("MJCF actuator set mismatch")
     for name, joint in mj_joints.items():
-        lo, hi, effort, _ = LIMITS[name]
+        lo, hi, effort, _ = build_contract.LIMITS[name]
         if not close_vec(joint.attrib["range"], f"{lo} {hi}", 1e-8): errors.append(f"MJCF range mismatch: {name}")
         friction, damping = build_contract.measured_dynamics(name)
         if abs(float(joint.attrib["frictionloss"])-friction) > 1e-9 or abs(float(joint.attrib["damping"])-damping) > 1e-9: errors.append(f"MJCF measured dynamics mismatch: {name}")
         if abs(float(joint.attrib["armature"])-armature(name)) > 1e-9: errors.append(f"MJCF armature mismatch: {name}")
+        sim_effort = build_contract.SIM_EFFORT_LIMITS[name]
         cr = vec(motors[name].attrib["ctrlrange"])
-        if max(abs(cr[0]+effort), abs(cr[1]-effort)) > 1e-8: errors.append(f"MJCF effort mismatch: {name}")
+        fr = vec(motors[name].attrib["forcerange"])
+        if max(abs(cr[0]+sim_effort), abs(cr[1]-sim_effort), abs(fr[0]+sim_effort), abs(fr[1]-sim_effort)) > 1e-8:
+            errors.append(f"MJCF simulation effort mismatch: {name}")
 
     # 世界放置与场景几何：根 body 必须置于站立高度，worldbody 不得携带地面等场景几何。
     mj_world = mj.find("worldbody")
@@ -154,6 +159,45 @@ def main() -> None:
         errors.append("MJCF root body missing or misnamed")
     elif not close_vec(root_bodies[0].attrib.get("pos", "0 0 0"), expected_root_pos, 1e-9):
         errors.append(f"MJCF root body placement mismatch: {root_bodies[0].attrib.get('pos')} != {expected_root_pos}")
+    imu_cfg = build_contract.IMU_CONFIG
+    site = mj.find(f".//site[@name='{imu_cfg['name']}']")
+    expected_imu_pos = " ".join(build_contract.fmt(float(value)) for value in imu_cfg["pos"])
+    expected_imu_quat = " ".join(build_contract.fmt(float(value)) for value in imu_cfg["quat_wxyz"])
+    if site is None or not close_vec(site.attrib.get("pos", "0 0 0"), expected_imu_pos, 1e-9):
+        errors.append("MJCF IMU site position mismatch")
+    elif not close_vec(site.attrib.get("quat", "1 0 0 0"), expected_imu_quat, 1e-9):
+        errors.append("MJCF IMU site orientation mismatch")
+    for sensor_key in ("quaternion", "gyro", "velocimeter", "accelerometer"):
+        sensor_name = imu_cfg["sensors"][sensor_key]
+        if mj.find(f"./sensor/*[@name='{sensor_name}']") is None:
+            errors.append(f"MJCF IMU sensor missing: {sensor_name}")
+    root_inertial = gen_links["base_link"].find("inertial/origin")
+    if not close_vec(root_inertial.attrib.get("xyz", "0 0 0"), expected_imu_pos, 1e-8):
+        errors.append("IMU position differs from URDF base_link inertial origin")
+    manifest = json.loads((args.package / "asset_manifest.json").read_text(encoding="utf-8"))
+    if manifest.get("root_stand_height") != build_contract.ROOT_STAND_HEIGHT:
+        errors.append("manifest root stand height mismatch")
+    if manifest.get("initial_state") != build_contract.INITIAL_STATE:
+        errors.append("manifest initial state mismatch")
+    manifest_imu = manifest.get("imu", {})
+    imu_matches = (
+        manifest_imu.get("name", manifest_imu.get("site")) == build_contract.IMU_CONFIG["name"]
+        and manifest_imu.get("parent_link") == build_contract.IMU_CONFIG["parent_link"]
+        and manifest_imu.get("pos") == list(build_contract.IMU_CONFIG["pos"])
+        and manifest_imu.get("quat_wxyz") == list(build_contract.IMU_CONFIG["quat_wxyz"])
+        and manifest_imu.get("update_rate_hz") == build_contract.IMU_CONFIG["update_rate_hz"]
+        and manifest_imu.get("sensors") == build_contract.IMU_CONFIG["sensors"]
+    )
+    if not imu_matches:
+        errors.append("manifest IMU definition mismatch")
+    for name, values in build_contract.LIMITS.items():
+        actual = manifest.get("limits", {}).get(name, {})
+        if abs(float(actual.get("effort_limit", -1)) - values[2]) > 1e-8:
+            errors.append(f"manifest hardware effort mismatch: {name}")
+        if abs(float(actual.get("effort_limit_sim", -1)) - build_contract.SIM_EFFORT_LIMITS[name]) > 1e-8:
+            errors.append(f"manifest simulation effort mismatch: {name}")
+        if abs(float(actual.get("velocity", -1)) - values[3]) > 1e-8:
+            errors.append(f"manifest velocity mismatch: {name}")
     scene_geoms = [g.attrib.get("name", "?") for g in mj_world.findall("geom")]
     if scene_geoms:
         errors.append(f"MJCF worldbody must not carry scene geoms: {scene_geoms}")

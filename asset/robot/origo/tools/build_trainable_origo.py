@@ -13,9 +13,12 @@ import copy
 import hashlib
 import json
 import math
+import re
 import shutil
 import xml.etree.ElementTree as ET
 from pathlib import Path
+
+import yaml
 
 
 LINK_MAP = {
@@ -47,30 +50,99 @@ JOINT_MAP = {
     "joint_21": "right_arm_yaw_joint", "joint_22": "right_elbow_pitch_joint",
 }
 
-# lower, upper, effort Nm, velocity rad/s
-LIMITS = {
-    "left_thigh_pitch_joint": (-1.5708, 0.7854, 50.0, 24.0),
-    "left_thigh_roll_joint": (-0.3491, 0.7854, 20.0, 24.0),
-    "left_thigh_yaw_joint": (-0.7854, 0.7854, 20.0, 24.0),
-    "left_knee_joint": (0.0, 1.2217, 50.0, 24.0),
-    "left_ankle_pitch_joint": (-0.4363, 0.4363, 40.0, 12.0),
-    "left_ankle_roll_joint": (-0.4363, 0.4363, 40.0, 12.0),
-    "right_thigh_pitch_joint": (-0.7854, 1.5708, 50.0, 24.0),
-    "right_thigh_roll_joint": (-0.7854, 0.3491, 20.0, 24.0),
-    "right_thigh_yaw_joint": (-0.7854, 0.7854, 20.0, 24.0),
-    "right_knee_joint": (-1.2217, 0.0, 50.0, 24.0),
-    "right_ankle_pitch_joint": (-0.4363, 0.4363, 40.0, 12.0),
-    "right_ankle_roll_joint": (-0.4363, 0.4363, 40.0, 12.0),
-    "torso_joint": (-0.7854, 0.7854, 20.0, 24.0),
-    "left_arm_pitch_joint": (-2.3562, 0.7854, 10.0, 24.0),
-    "left_arm_roll_joint": (0.0, 2.3562, 10.0, 24.0),
-    "left_arm_yaw_joint": (-1.5708, 0.7854, 10.0, 24.0),
-    "left_elbow_pitch_joint": (0.0, 1.5708, 10.0, 24.0),
-    "right_arm_pitch_joint": (-0.7854, 2.3562, 10.0, 24.0),
-    "right_arm_roll_joint": (-2.3562, 0.0, 10.0, 24.0),
-    "right_arm_yaw_joint": (-0.7854, 1.5708, 10.0, 24.0),
-    "right_elbow_pitch_joint": (-1.5708, 0.0, 10.0, 24.0),
-}
+# 关节与执行器合同由 origo-description 提供。
+LIMITS: dict[str, tuple[float, float, float, float]] = {}
+SIM_EFFORT_LIMITS: dict[str, float] = {}
+MOTOR_MODEL_BY_JOINT: dict[str, str] = {}
+ARMATURE_BY_JOINT: dict[str, float] = {}
+DYNAMICS_BY_JOINT: dict[str, tuple[float, float]] = {}
+ACTUATOR_PARAMS_BY_JOINT: dict[str, dict[str, float]] = {}
+ROOT_STAND_HEIGHT = 0.368
+INITIAL_STATE: dict[str, object] = {}
+IMU_CONFIG: dict[str, object] = {}
+
+
+def configure_description_contract(description_root: Path) -> None:
+    """从 origo-description 加载关节、执行器、初始状态和 IMU 合同。"""
+    global LIMITS, SIM_EFFORT_LIMITS, MOTOR_MODEL_BY_JOINT
+    global ARMATURE_BY_JOINT, DYNAMICS_BY_JOINT, ACTUATOR_PARAMS_BY_JOINT
+    global ROOT_STAND_HEIGHT, INITIAL_STATE, IMU_CONFIG
+
+    joints_path = description_root / "config" / "joints.yaml"
+    actuators_path = description_root / "config" / "actuators.yaml"
+    imu_path = description_root / "config" / "imu.yaml"
+    joints_data = yaml.safe_load(joints_path.read_text(encoding="utf-8"))
+    actuator_data = yaml.safe_load(actuators_path.read_text(encoding="utf-8"))
+    imu_data = yaml.safe_load(imu_path.read_text(encoding="utf-8"))["imu"]
+    motor_specs = actuator_data["motor_specs"]
+
+    groups = actuator_data["actuator_groups"]
+    limits: dict[str, tuple[float, float, float, float]] = {}
+    sim_efforts: dict[str, float] = {}
+    motor_models: dict[str, str] = {}
+    armatures: dict[str, float] = {}
+    dynamics: dict[str, tuple[float, float]] = {}
+    actuator_params: dict[str, dict[str, float]] = {}
+    for joint in joints_data["joints"]:
+        name = joint["name"]
+        matches = [
+            group for group in groups
+            if any(re.fullmatch(pattern, name) for pattern in group["patterns"])
+        ]
+        if len(matches) != 1:
+            raise ValueError(f"{name} must match exactly one actuator group; got {len(matches)}")
+        group = matches[0]
+        model = str(group["motor_model"])
+        if model not in motor_specs:
+            raise ValueError(f"Unknown motor model {model!r} for {name}")
+        peak_torque = float(motor_specs[model]["peak_torque_nm"])
+        if not math.isclose(float(group["effort_limit"]), peak_torque, abs_tol=1e-8):
+            raise ValueError(f"{name} effort_limit must match {model} peak torque {peak_torque}")
+        rated_speed = float(motor_specs[model]["rated_load_speed_rpm"]) * (2.0 * math.pi / 60.0)
+        if not math.isclose(float(group["velocity_limit"]), rated_speed, abs_tol=1e-8):
+            raise ValueError(f"{name} velocity_limit must match {model} rated-load speed {rated_speed}")
+        limits[name] = (
+            float(joint["lower"]),
+            float(joint["upper"]),
+            peak_torque,
+            float(group["velocity_limit"]),
+        )
+        sim_effort = float(group["effort_limit_sim"])
+        if not math.isclose(sim_effort, peak_torque, abs_tol=1e-8):
+            raise ValueError(f"{name} effort_limit_sim must match hardware peak torque {peak_torque}")
+        sim_efforts[name] = sim_effort
+        motor_models[name] = model
+        armatures[name] = float(group["armature"])
+        dynamics[name] = (
+            float(group["coulomb_friction_nm"]),
+            float(group["viscous_damping_nm_s_per_rad"]),
+        )
+        actuator_params[name] = {
+            "stiffness": float(group["stiffness"]),
+            "damping": float(group["damping"]),
+            "action_scale": float(group["action_scale"]),
+        }
+
+    LIMITS = limits
+    SIM_EFFORT_LIMITS = sim_efforts
+    MOTOR_MODEL_BY_JOINT = motor_models
+    ARMATURE_BY_JOINT = armatures
+    DYNAMICS_BY_JOINT = dynamics
+    ACTUATOR_PARAMS_BY_JOINT = actuator_params
+    ROOT_STAND_HEIGHT = float(joints_data["root_stand_height"])
+    INITIAL_STATE = dict(joints_data["initial_state"])
+    IMU_CONFIG = dict(imu_data)
+
+
+def _default_description_root() -> Path:
+    for parent in Path(__file__).resolve().parents:
+        candidate = parent / "origo-description"
+        if candidate.is_dir():
+            return candidate
+    raise FileNotFoundError("origo-description was not found in a parent workspace")
+
+
+configure_description_contract(_default_description_root())
 
 # SW exports the two ankle axes as a serial offset.  The real differential
 # ankle is represented as a coincident universal joint, as already validated.
@@ -92,11 +164,8 @@ AXIS_OVERRIDES = {
     "joint_17": "0 -1 0",
 }
 
-# 根 body 的世界放置：零关节角（腿伸直）时整机最低点（左右踝接触球）相对基座为
-# -0.368019 m，故根 body 置于 0.368 m 时默认位形足底恰好落在 z=0，与 g1 的
-# <body name="pelvis" pos="0 0 0.793"> 采用同一约定。
+# 根 body 的世界放置取 joints.yaml 的零关节角站立高度。
 ROOT_LINK_NAME = "base_link"
-ROOT_STAND_HEIGHT = 0.368
 
 
 def sha256(path: Path) -> str:
@@ -108,16 +177,12 @@ def fmt(x: float) -> str:
 
 
 def armature(name: str) -> float:
-    if "thigh_pitch" in name or "knee" in name:
-        return 0.02649
-    return 0.0067367
+    return ARMATURE_BY_JOINT[name]
 
 
 def measured_dynamics(name: str) -> tuple[float, float]:
-    """Return measured output-side (Coulomb Nm, viscous Nm*s/rad)."""
-    if "thigh_pitch" in name or "knee" in name:
-        return 0.51, 0.0432
-    return 0.146, 0.0306
+    """返回关节输出侧的实测库仑摩擦与粘性阻尼。"""
+    return DYNAMICS_BY_JOINT[name]
 
 
 def build_urdf(raw_path: Path, reference_path: Path, out_path: Path) -> ET.Element:
@@ -244,6 +309,10 @@ def make_mjcf(urdf: ET.Element, out_path: Path) -> None:
                 ET.SubElement(body, "geom", type="sphere", size=sphere.attrib["radius"], **common)
             else:
                 raise RuntimeError(f"Unsupported collision on {link_name}")
+        if link_name == IMU_CONFIG["parent_link"]:
+            pos = " ".join(fmt(float(value)) for value in IMU_CONFIG["pos"])
+            quat = " ".join(fmt(float(value)) for value in IMU_CONFIG["quat_wxyz"])
+            ET.SubElement(body, "site", name=str(IMU_CONFIG["name"]), pos=pos, quat=quat)
         for child_joint in children.get(link_name, []):
             add_link(body, child_joint.find("child").attrib["link"], child_joint)
 
@@ -251,10 +320,17 @@ def make_mjcf(urdf: ET.Element, out_path: Path) -> None:
     actuators = ET.SubElement(model, "actuator")
     for joint in urdf.findall("joint"):
         name = joint.attrib["name"]
-        effort = LIMITS[name][2]
+        effort = SIM_EFFORT_LIMITS[name]
         ET.SubElement(actuators, "motor", name=name + "_motor", joint=name,
                       gear="1", ctrllimited="true", ctrlrange=f"-{fmt(effort)} {fmt(effort)}",
                       forcelimited="true", forcerange=f"-{fmt(effort)} {fmt(effort)}")
+    sensors = ET.SubElement(model, "sensor")
+    site_name = str(IMU_CONFIG["name"])
+    sensor_names = IMU_CONFIG["sensors"]
+    ET.SubElement(sensors, "framequat", name=sensor_names["quaternion"], objtype="site", objname=site_name)
+    ET.SubElement(sensors, "gyro", name=sensor_names["gyro"], site=site_name)
+    ET.SubElement(sensors, "velocimeter", name=sensor_names["velocimeter"], site=site_name)
+    ET.SubElement(sensors, "accelerometer", name=sensor_names["accelerometer"], site=site_name)
     ET.indent(model, space="  ")
     ET.ElementTree(model).write(out_path, encoding="utf-8", xml_declaration=True)
 
@@ -265,7 +341,9 @@ def main() -> None:
     ap.add_argument("--collision-reference", type=Path, required=True)
     ap.add_argument("--meshes", type=Path, required=True)
     ap.add_argument("--out", type=Path, required=True)
+    ap.add_argument("--description-root", type=Path, default=_default_description_root())
     args = ap.parse_args()
+    configure_description_contract(args.description_root.resolve())
     out = args.out
     (out / "urdf").mkdir(parents=True, exist_ok=True)
     (out / "mjcf").mkdir(parents=True, exist_ok=True)
@@ -282,7 +360,12 @@ def main() -> None:
         "mjcf_sha256": sha256(mjcf_path),
         "links": 22, "joints": 21, "mass_kg": 9.2699999944,
         "measured_dynamics_source": "Zeroth engineer regression, 2026-05-20/21; output-side units",
-        "limits": {k: {"lower": v[0], "upper": v[1], "effort": v[2], "velocity": v[3],
+        "root_stand_height": ROOT_STAND_HEIGHT,
+        "initial_state": INITIAL_STATE,
+        "imu": {"site": IMU_CONFIG["name"], **IMU_CONFIG},
+        "limits": {k: {"lower": v[0], "upper": v[1], "effort_limit": v[2], "effort_limit_sim": SIM_EFFORT_LIMITS[k], "velocity": v[3],
+                        "motor_model": MOTOR_MODEL_BY_JOINT[k],
+                        **ACTUATOR_PARAMS_BY_JOINT[k],
                         "armature": armature(k),
                         "coulomb_friction_nm": measured_dynamics(k)[0],
                         "viscous_damping_nm_s_per_rad": measured_dynamics(k)[1]}

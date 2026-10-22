@@ -1,4 +1,6 @@
 from pathlib import Path
+import json
+import math
 
 from isaaclab.app import AppLauncher
 
@@ -9,6 +11,7 @@ from pxr import Sdf, Usd, UsdPhysics
 
 ASSET_ROOT = Path(__file__).resolve().parents[1]
 USD = ASSET_ROOT / "usd" / "origo_body_trainable_fullbody.usd"
+MANIFEST = json.loads((ASSET_ROOT / "asset_manifest.json").read_text(encoding="utf-8"))
 stage = Usd.Stage.Open(str(USD))
 if stage is None:
     raise RuntimeError(f"Cannot open {USD}")
@@ -18,9 +21,14 @@ for prim in stage.Traverse():
     if not prim.IsA(UsdPhysics.RevoluteJoint):
         continue
     name = prim.GetName()
-    high = "thigh_pitch" in name or "knee" in name
-    coulomb = 0.51 if high else 0.146
-    viscous = 0.0432 if high else 0.0306
+    limits = MANIFEST["limits"][name]
+    coulomb = float(limits["coulomb_friction_nm"])
+    viscous = float(limits["viscous_damping_nm_s_per_rad"])
+    prim.GetAttribute("drive:angular:physics:maxForce").Set(float(limits["effort_limit"]))
+    max_velocity = prim.GetAttribute("physxJoint:maxJointVelocity")
+    if not max_velocity:
+        max_velocity = prim.CreateAttribute("physxJoint:maxJointVelocity", Sdf.ValueTypeNames.Float)
+    max_velocity.Set(math.degrees(float(limits["velocity"])))
 
     legacy = prim.GetAttribute("physxJoint:jointFriction")
     if not legacy:
@@ -36,5 +44,5 @@ for prim in stage.Traverse():
     count += 1
 
 stage.GetRootLayer().Save()
-print(f"ORIGO_USD_LEGACY_FRICTION_PATCH=PASS joints={count} legacy=0 drive_damping=0 explicit_si_attrs=1", flush=True)
+print(f"ORIGO_USD_ACTUATOR_FRICTION_PATCH=PASS joints={count} effort=hardware_limit velocity=velocity_limit legacy=0", flush=True)
 simulation_app.close()
