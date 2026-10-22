@@ -184,13 +184,47 @@ git show e3eae8a:config/robot/origo.yaml > /tmp/origo_before_fix.yaml
 
 ```yaml
 ground_clearance_m: 0.0
+ground_clearance_contact_aware: true
+ground_clearance_max_drop_m: 0.05
 ```
 
 `scripts/robot_retarget.py::save_results_as_csv` 在 IK 完成后逐帧执行：
 
-1. 用 MuJoCo `mj_forward` 求足端视觉 geom 的世界系最低 z；
-2. 计算 `max(0, ground_clearance_m - min_z)`；
-3. 只把该偏移加到根节点 z，不改变关节角；
-4. 写入 CSV 后由 `motion_metrics.py` 复核。
+1. 用 MuJoCo `mj_forward` 求左右足端视觉 geom 的世界系最低 z；
+2. 若该帧至少一只脚被判为接触（由关键点 `contact_states` 与目标 body 分组确定），
+   计算 `ground_clearance_m - min(接触脚最低 z)`，允许小幅下压；
+   非接触帧仍只计算 `max(0, ground_clearance_m - 全部足最低 z)`；
+3. 下压量受 `ground_clearance_max_drop_m` 限制，并做 3 帧平滑后再用「不穿地」下界兜底；
+4. 只把该偏移加到根节点 z，不改变关节角；
+5. 写入 CSV 后由 `motion_metrics.py` 复核，并打印
+   `lift_frames / max_lift / drop_frames / max_drop / mean_abs / p95_abs`。
 
-该步骤是后处理，不改变 IK 求解本身；g1 不配置该字段，输出保持逐位不变。
+该步骤是后处理，不改变 IK 求解本身；由于 `motion_metrics.py` 基于最终 CSV 计算残差，
+根 z 校正量会计入 IK 位置残差。g1 不配置该字段，输出保持逐位不变。
+
+---
+
+## 7. 统一骨架的足端接触（2026-10-21 补丁）
+
+统一骨架没有 SMPL 的足端局部坐标约定。修复前，Cranberry GLB 的合成 toe 使用身体
+局部 ±Y，`align_unified_link_quaternions` 据此推断出左右镜像的足部轴，再套用 SMPL 的
+`(0, -0.055, 0)` 局部偏移，导致右足接触点在世界系指向 +z：
+
+| 指标 | 修复前 | 修复后 |
+|---|---|---|
+| 左足端平均 z | 0.0485 m | 0.0444 m |
+| 右足端平均 z | 0.1522 m | 0.0467 m |
+| 右足接触帧 | 0 / 3226 | 2023 / 3226 |
+| 左/右足端接触均值 | +0.30 cm / 无 | +0.81 cm / +0.59 cm |
+
+修复方式：
+
+1. `build_unified_replay_buffers` 由骨盆左右髋的横向轴推导身体前向，合成 toe 沿前向
+   偏移 0.12 m 并直接落到足底高度；
+2. 新增 `resolve_unified_contact_positions`：`*_foot_end` 用足骨位置减
+   `UNIFIED_SOLE_OFFSET_M = 0.055 m`，真实 toe 骨直接用原位置，不再复用 SMPL 局部偏移；
+3. `compute_contact_sequence` 增加 `unified_source` 分支，仅统一骨架走新解析。
+
+BVH 有真实 toe 骨，接触状态与修复前一致（`left_toe` 2397 帧、`right_toe` 2688 帧）；
+GLB 的 IK 位置残差由 2.63 cm 变为 4.08 cm，其中包含落地校正最多 10.9 cm 的根 z 抬升
+（关闭落地校正后原始 IK 残差为 1.43 cm，但足底穿地 10.9 cm），属于后处理与求解器口径差异。

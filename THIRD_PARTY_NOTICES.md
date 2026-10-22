@@ -60,6 +60,25 @@
       `ik_match_table` 的髋 / 踝位置权重（30 -> 60）与 `joints_limit_offset_degrees` 的
       肘关节抬升（[20, 0] -> [0, 0]）。
   16. 新增 `docs/contact-points-zh.md`（Origo 自行编写，非上游内容）：记录上述接触点设计与实测。
+  17. `scripts/smpl_replay.py` 统一骨架分支新增 `compute_unified_forward` 与
+      `resolve_unified_contact_positions`：合成 toe 由骨盆横向轴推导的身体前向生成，
+      足端接触点改用世界系足底偏移，不再复用 SMPL 的局部偏移。
+  18. `config/robot/origo.yaml` 新增 `virtual_frames`；`scripts/smpl_replay.py` 的
+      `resolve_target_body_position` / `compute_robot_link_lengths` 与
+      `scripts/robot_retarget.py` 支持把虚拟参考点在运行期作为 MuJoCo site 加入内存模型。
+      `asset/robot/origo/mjcf/origo.xml` 因此不再私加 `forearm_tip` body，与
+      `origo-description` 保持逐字节一致。
+  19. `scripts/robot_retarget.py` 新增 `posture_cost`（按关节名子串分组的姿态正则）、
+      `ik_step_size` / `ik_max_iter` / `ik_convergence_threshold`，以及接触感知的
+      `ground_clearance_contact_aware` / `ground_clearance_max_drop_m`。
+  20. 新增 `src/origo_retarget/config.py`（配置结构校验）、`scripts/check_regression.py`
+      （质量门禁）；`src/origo_retarget/pipeline.py` 增加源文件 / 配置 / 模型 SHA-256 与
+      `origo-description` commit 记录。
+  21. `scripts/smpl_replay.py` 与 `src/origo_retarget/pipeline.py` 增加
+      `--auto-calibration / --no-auto-calibration`；`--start-frame / --end-frame / --stride`
+      现在裁剪关键点与 CSV，并按 stride 折算导出帧率。
+  22. `tool/motion_metrics.py` 增加关键点肘内角与 Origo 可达范围对比（`arm_reach_*`）；
+      `scripts/record_retarget_diagnostic.py` 增加 3/4 视角、相机高度与逐帧接触状态显示。
 - **⚠️ 使用限制**：在取得上游作者书面授权之前，本仓库**仅限内部使用**，不得对外发布、再分发或商用。
 
 ---

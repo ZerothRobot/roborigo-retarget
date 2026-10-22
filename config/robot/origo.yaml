@@ -67,6 +67,19 @@ knee_angle_offset_degrees: 15.0
 derived_bodies:
   shoulder_mean: [left_arm_roll_link, right_arm_roll_link]
 
+# -----------------------------------------------------------------------------
+# virtual_frames：目标侧虚拟参考点（可选）
+#
+# Origo 没有腕关节和手掌，但重定向需要跟踪前臂远端的位置。该点不是机器人资产
+# 里的物理 body，也不应写进 origo-description；这里声明「父 body + 局部位置」，
+# robot_retarget.py 在加载模型时把它作为 MuJoCo site 加到内存模型里。
+# 局部位置取前臂网格远端：肘 body 原点沿 -Z 0.167168 m（与碰撞盒远端一致）。
+# smpl_replay.py 的 robot_links 长度计算也会解析 virtual_frames。
+# -----------------------------------------------------------------------------
+virtual_frames:
+  left_forearm_tip: {parent: left_elbow_pitch_link, pos: [0.0, 0.0, -0.167168]}
+  right_forearm_tip: {parent: right_elbow_pitch_link, pos: [0.0, 0.0, -0.167168]}
+
 robot_links:
   left_hip: [base_link, left_thigh_roll_link]
   left_thigh: [left_thigh_roll_link, left_knee_link]
@@ -89,13 +102,12 @@ robot_links:
   # 与腿同理取 arm_roll_link 作为「肩」参考体。
   left_shoulder: [shoulder_mean, left_arm_roll_link]
   left_arm: [left_arm_roll_link, left_elbow_pitch_link]
-  # ⚠️ Origo 没有前臂/手部（肘之后就是末端），这条链长度为 0，
-  # 即 fore_arm 关键点会与肘重合；ik_match_table 中该点权重为 (0, 0)，不参与 IK。
-  left_fore_arm: [left_elbow_pitch_link, left_elbow_pitch_link]
+  # Origo 没有腕关节和手掌；用 virtual_frames 声明前臂远端，缩放并跟踪腕部位置。
+  left_fore_arm: [left_elbow_pitch_link, left_forearm_tip]
 
   right_shoulder: [shoulder_mean, right_arm_roll_link]
   right_arm: [right_arm_roll_link, right_elbow_pitch_link]
-  right_fore_arm: [right_elbow_pitch_link, right_elbow_pitch_link]
+  right_fore_arm: [right_elbow_pitch_link, right_forearm_tip]
 
 # -----------------------------------------------------------------------------
 # contact_links：承载足底接触几何的目标 body（本段保留，语义见下方 contact_points）
@@ -129,9 +141,15 @@ contact_links: [left_ankle_roll_link, right_ankle_roll_link]
 # 接触点只用于「接触相最低点对齐」与接触锁定，不参与 ik_match_table；手部接触
 # （left_hand / right_hand）在 Origo 上没有对应体，故意不声明。
 # -----------------------------------------------------------------------------
-# 重定向后处理：把足端视觉网格最低点抬到该高度以上（米）。0 表示贴地不穿地；
-# 只修改根节点 z，不改关节角与 CSV 其他列。g1 不配置此项，保持逐位不变。
+# 重定向后处理：足底落地校正（只改根节点 z，不改关节角与 CSV 其他列）。
+#
+# contact_aware=true 时，若某帧至少一只脚被判为接触，则把该脚足底最低点对齐到
+# ground_clearance_m（可上可下）；非接触帧仍只向上抬。下压量受 max_drop 限制，
+# 并做 3 帧平滑后再用「不穿地」下界兜底。g1 不配置本段，保持逐位不变。
+# -----------------------------------------------------------------------------
 ground_clearance_m: 0.0
+ground_clearance_contact_aware: true
+ground_clearance_max_drop_m: 0.05
 
 contact_points:
   left_foot_end: {geom: left_ankle_roll_link_collision_0}
@@ -153,6 +171,23 @@ contact_vel_threshold: 0.5
 contact_height_threshold: 0.05
 contact_height_lpf_alpha: 0.15
 contact_pos_fixed_factor: 15.0
+
+# 姿态正则项：每帧以上一帧关节姿态为参考，抑制冗余 IK 的分支跳变。
+# 键是关节名子串，值是权重；同一关节命中多个键时取最大值。
+# 旧字段 arm_posture_cost 仍兼容，等价于 "_arm_" + "elbow_pitch_joint"。
+# 腿部 yaw / ankle roll 的加入用于压制 BVH 路线的 thigh_yaw 跳变
+# （全片 12 次 >45°，最大 75.6°）；权重先取 5.0，按重跑指标复核。
+posture_cost:
+  "_arm_": 10.0
+  "elbow_pitch_joint": 10.0
+  "thigh_yaw_joint": 5.0
+  "ankle_roll_joint": 5.0
+
+# IK 求解参数：步长默认取模型 timestep（g1 0.002、Origo 0.005），这里显式写出，
+# 便于不同机器人分别标定；收敛阈值作用在加权任务误差之和上。
+ik_step_size: 0.005
+ik_max_iter: 50
+ik_convergence_threshold: 0.001
 
 # -----------------------------------------------------------------------------
 # ik_match_table：骨架关键点 -> [Origo body, 位置权重, 旋转权重]
@@ -184,13 +219,19 @@ ik_match_table: {
   # Origo 无颈/头自由度：权重全 0，等价于不约束（保留键是为了与关键点负载对齐）。
   "head": ["torso_link", 0, 0],
 
-  "left_shoulder": ["left_arm_roll_link", 30, 3],
-  "left_arm": ["left_elbow_pitch_link", 10.0, 1],
-  "left_fore_arm": ["left_elbow_pitch_link", 0, 0],
+  # 手臂位置通过肩、肘和前臂末端三点跟踪；Origo 前臂零位轴与 G1 相差 90°，
+  # 肩—肘—腕内角实测相差约 72°。位置任务按各自 MJCF 几何求解，不复用 G1 肘角。
+  # ⚠️ 手臂旋转任务实测（BVH 300 帧，shoulder/arm 旋转权重 1.0）：
+  #   IK 姿态残差 9.35° -> 53.45°，位置残差 2.91 -> 2.94 cm，明显变差。
+  #   当前 key_frame_config 的手臂轴映射不足以支撑旋转任务，故保持位置-only；
+  #   待按 Origo URDF/MJCF 各 link 的 rpy 逐条复核后再启用旋转权重。
+  "left_shoulder": ["left_arm_roll_link", 30, 0],
+  "left_arm": ["left_elbow_pitch_link", 60, 0],
+  "left_fore_arm": ["left_forearm_tip", 60, 0],
 
-  "right_shoulder": ["right_arm_roll_link", 30, 3],
-  "right_arm": ["right_elbow_pitch_link", 10.0, 1],
-  "right_fore_arm": ["right_elbow_pitch_link", 0, 0]
+  "right_shoulder": ["right_arm_roll_link", 30, 0],
+  "right_arm": ["right_elbow_pitch_link", 60, 0],
+  "right_fore_arm": ["right_forearm_tip", 60, 0]
 }
 
 # -----------------------------------------------------------------------------
@@ -256,7 +297,7 @@ key_frame_config:
   # ⚠️ 键名是「源骨架节点名」（robot_replay.py 用 child_body 查本段），不是目标链名：
   #    left_arm      -> 影响关键点 left_shoulder（驱动 left_arm_roll_link，肩）
   #    left_fore_arm -> 影响关键点 left_arm（驱动 left_elbow_pitch_link，小臂）
-  #    left_hand     -> 影响关键点 left_fore_arm（本仓库权重 0，未参与 IK）
+  #    left_hand     -> 影响关键点 left_fore_arm（由固定前臂末端体约束位置）
   left_arm:
     # 上臂段：g1 的 left_shoulder_roll_link 与 Origo 的 left_arm_roll_link 零位 world 旋转
     # 均为单位阵，肢段长轴同为 -Z，约定一致，不需要偏移。
@@ -266,11 +307,8 @@ key_frame_config:
       y: [0.0, 1.0, 0.0]
       z: [-1.0, 0.0, 0.0]
   left_fore_arm:
-    # 小臂段：g1 的 left_elbow_link 零位 world 旋转为单位阵、网格长轴为 +X（朝前）；
-    # Origo 的 left_elbow_pitch_link 零位 world 旋转同样为单位阵，但网格长轴为 -Z（朝下），
-    # 即肘关节零位已屈曲 90°。故须绕 y 补 -90°，使两者的小臂朝向一致。
-    # 实测：未补时指令小臂方向与 g1 实际相差 93.7°，补后为 17.2°
-    # （残差来自 Origo 小臂网格本身相对 -Z 的 14° 静态倾角）。
+    # G1 肘零位前臂长轴为 +X、Origo 为 -Z，二者局部轴相差 90°，故源骨段旋转映射补 -90°。
+    # 该轴修正只影响旋转任务；当前 Origo 手臂仅启用位置任务。
     offset_deg_xyz: [0.0, -90.0, 0.0]
     axis_map_cols:
       x: [1.0, 0.0, 0.0]
@@ -290,7 +328,7 @@ key_frame_config:
       y: [0.0, -1.0, 0.0]
       z: [1.0, 0.0, 0.0]
   right_fore_arm:
-    # 同 left_fore_arm：g1 右小臂长轴 +X、Origo 右小臂长轴 -Z，补 -90°。
+    # 同 left_fore_arm：G1 右前臂长轴 +X、Origo 右前臂长轴 -Z，源骨段旋转映射补 -90°。
     offset_deg_xyz: [0.0, -90.0, 0.0]
     axis_map_cols:
       x: [-1.0, 0.0, 0.0]
@@ -312,8 +350,8 @@ key_frame_config:
 # =============================================================================
 # DRAFT TODO（本文件尚未验证通过的清单）
 #
-# 1. [最重要，未完成] key_frame_config：小臂的 90° 零位差已按零位实测补齐
-#    （left_fore_arm / right_fore_arm 的 offset_deg_xyz，见上文注释）；
+# 1. [最重要，未完成] key_frame_config 的手臂轴映射仍待在启用旋转任务前复核。
+#    当前 Origo 手臂只启用位置任务，不使用源侧肢段旋转；
 #    其余条目仍逐字沿用 g1 的 axis_map_cols。已核对两侧零位世界姿态除 g1 的
 #    left/right_hip_roll_link 带 −10° 静倾外全为单位阵，映射本身成立；但该静倾使
 #    Origo 的髋 / 大腿姿态残差偏大（14.4 / 8.7°，g1 为 1.6 / 1.9°），需继续按
@@ -323,8 +361,14 @@ key_frame_config:
 # 3. [已完成] ik_match_table 的髋 / 踝位置权重（30 -> 60）与 joints_limit_offset_degrees
 #    的肘关节抬升（[20, 0] -> [0, 0]）已按实测重标定；contact_* 中只有
 #    contact_pos_fixed_factor 由本文件生效（已确认取 15.0），其余四项由源侧配置读取。
-# 4. [未完成] head / fore_arm 两条链在 Origo 上长度为 0（被折叠到 shoulder_mean / 肘），
-#    头部与前臂姿态不被跟踪，这是有意的取舍，需要确认是否可接受。
+# 4. [未完成] head 链在 Origo 上长度为 0（被折叠到 shoulder_mean），头部姿态不被跟踪；
+#    前臂末端由 virtual_frames 表示，只跟踪位置，不跟踪前臂姿态。
 # 5. [未完成] 双臂只有 4 自由度且无腕部，手部接触（上游的 left_hand/right_hand 接触点）
 #    在 Origo 上没有对应体，抓取类动作的表现需要单独评估。
+# 6. [已评估，不启用] SMPL 零位对齐：asset/skeleton/mjcf/skeleton.xml 的 rest pose
+#    所有 body 都在 (0,0,1)，无法提供有效骨长；用运动低运动帧替代后，300 帧样本的
+#    IK 姿态残差 13.77° -> 85.01°、位置残差 1.32 -> 4.04 cm，明显变差。若要做，
+#    需要先从 SMPL 模型生成真正的 rest pose，再计算常量偏移。
+# 7. [已评估，不启用] 手臂旋转任务：shoulder/arm 旋转权重 1.0 时 300 帧 BVH 样本的
+#    IK 姿态残差 9.35° -> 53.45°，位置残差 2.91 -> 2.94 cm，故保持位置-only。
 # =============================================================================

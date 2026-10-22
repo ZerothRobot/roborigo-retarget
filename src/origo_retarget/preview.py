@@ -78,6 +78,93 @@ def _load_source(path: Path | None, frames: list[dict[str, Any]], total: int) ->
     return None
 
 
+def build_source_preview_payload(
+  workspace: Path,
+  keypoints_path: Path,
+  *,
+  robot: str | None = None,
+  fps: float | None = None,
+  max_frames: int = 240,
+) -> dict[str, Any]:
+  """为关键点生成与机器人 IK 之间的任务阶段创建同步源骨架预览。"""
+  import numpy as np
+
+  workspace = workspace.resolve()
+  keypoints_path = keypoints_path.resolve()
+  if not keypoints_path.is_file():
+    raise ValueError(f"关键点文件不存在：{keypoints_path}")
+  with keypoints_path.open("rb") as file:
+    data = pickle.load(file)
+  names = [str(name) for name in data.get("keypoint_names", [])]
+  positions = np.asarray(data.get("positions"), dtype=np.float32)
+  if not names or positions.ndim != 3 or positions.shape[1:] != (len(names), 3):
+    raise ValueError("关键点文件缺少有效的名称或位置数据")
+  total = positions.shape[0]
+  preview_fps = float(fps or data.get("fps") or 30.0)
+  if total <= 0:
+    raise ValueError("关键点文件没有动作帧")
+  limit = max(1, int(max_frames))
+  step = max(1, math.ceil(total / limit))
+  indices = list(range(0, total, step))
+  if indices[-1] != total - 1:
+    indices.append(total - 1)
+  if len(indices) > limit:
+    indices = indices[:limit - 1] + [total - 1]
+
+  root_index = names.index("hips_mean") if "hips_mean" in names else 0
+  root = np.array([0.0, 0.0, 0.38], dtype=np.float32)
+  offset = np.array([
+    root[0] - positions[0, root_index, 0],
+    root[1] - positions[0, root_index, 1],
+    -float(positions[0, :, 2].min()) + 0.02,
+  ], dtype=np.float32)
+  source_frames = []
+  frames = []
+  for output_index, source_index in enumerate(indices):
+    points = positions[source_index] + offset
+    source_frames.append({
+      "index": output_index,
+      "positions": [[round(float(value), 5) for value in point] for point in points],
+    })
+    frames.append({
+      "index": source_index,
+      "root_pos": [round(float(value), 5) for value in root],
+      "root_quat": [0.0, 0.0, 0.0, 1.0],
+      "joints": [0.0] * len(joint_names(workspace)),
+    })
+
+  detected = robot or "origo"
+  contacts = data.get("contact_states")
+  contact_frames = []
+  if contacts is not None:
+    contact_array = np.asarray(contacts)
+    if contact_array.ndim == 2 and contact_array.shape[0] == total:
+      contact_frames = [[bool(value) for value in contact_array[index].tolist()] for index in indices]
+  return {
+    "schema_version": "1.1",
+    "kind": "origo_human_source_preview",
+    "motion": str(keypoints_path),
+    "robot": detected,
+    "fps": preview_fps,
+    "joint_names": joint_names(workspace),
+    "joint_limits": {spec["name"]: {"lower": spec["lower"], "upper": spec["upper"]} for spec in read_joint_specs(workspace)},
+    "frame_count": total,
+    "sampled_count": len(frames),
+    "sample_step": step,
+    "duration_seconds": total / preview_fps if preview_fps else None,
+    "frames": frames,
+    "issues": {"nan_frames": [], "nan_frame_count": 0, "limit_violations": [], "limit_violation_count": 0, "issue_frames": []},
+    "metrics": None,
+    "source": {
+      "keypoints": str(keypoints_path),
+      "names": names,
+      "contact_names": [str(name) for name in data.get("contact_names", [])],
+      "contact_states": contact_frames,
+      "frames": source_frames,
+    },
+  }
+
+
 def build_payload(
   workspace: Path,
   motion_path: Path,
@@ -169,15 +256,23 @@ def build_payload(
 def main() -> int:
   parser = argparse.ArgumentParser(description="Build a web playback payload for a retargeted CSV.")
   parser.add_argument("--workspace", type=Path, required=True)
-  parser.add_argument("--motion", type=Path, required=True)
+  parser.add_argument("--motion", type=Path, default=None)
+  parser.add_argument("--source-only", action="store_true")
   parser.add_argument("--robot", default=None)
-  parser.add_argument("--fps", type=float, default=30.0)
+  parser.add_argument("--fps", type=float, default=None)
   parser.add_argument("--max-frames", type=int, default=0, help="0 表示输出全部帧；正数表示最多采样帧数")
   parser.add_argument("--metrics", type=Path, default=None)
   parser.add_argument("--keypoints", type=Path, default=None)
   parser.add_argument("--output", type=Path, default=None)
   args = parser.parse_args()
-  payload = build_payload(args.workspace, args.motion, robot=args.robot, fps=args.fps, max_frames=args.max_frames, metrics_path=args.metrics, keypoints_path=args.keypoints)
+  if args.source_only:
+    if args.keypoints is None:
+      parser.error("--source-only 需要 --keypoints")
+    payload = build_source_preview_payload(args.workspace, args.keypoints, robot=args.robot, fps=args.fps, max_frames=args.max_frames)
+  else:
+    if args.motion is None:
+      parser.error("普通回放需要 --motion")
+    payload = build_payload(args.workspace, args.motion, robot=args.robot, fps=args.fps, max_frames=args.max_frames, metrics_path=args.metrics, keypoints_path=args.keypoints)
   text = json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
   if args.output:
     args.output.parent.mkdir(parents=True, exist_ok=True)

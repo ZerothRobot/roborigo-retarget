@@ -218,7 +218,9 @@ MUJOCO_GL=egl python tool/render_compare.py --mode sheet --sheet-frames 8 \
 
 `tool/motion_metrics.py` 对重定向输出做数值统计（不渲染、不需显示器）：逐帧 `mj_forward`
 后给出足底最低点、接触相足底高度、每个 `ik_match_table` 条目的位置 / 姿态残差、
-关节越限与 NaN。口径见该文件头注释与 [`docs/contact-points-zh.md`](docs/contact-points-zh.md)。
+关节越限与 NaN，并给出关键点肘内角与 Origo 肘关节几何可达范围的对比
+（`arm_reach_p95_deg` / `arm_reach_target_max_deg` / `arm_fraction_above_target`）。
+口径见该文件头注释与 [`docs/contact-points-zh.md`](docs/contact-points-zh.md)。
 
 ```bash
 python tool/motion_metrics.py --motion dance1_subject2_from_g1 --robots g1 origo
@@ -229,13 +231,17 @@ python tool/motion_metrics.py --motion Form_1_stageii --robots g1 origo --json o
 
 `config/robot/origo.yaml` 的 `ground_clearance_m: 0.0` 在 IK 完成后执行落地校正：
 
-- 逐帧用 MuJoCo 计算足端视觉网格最低点；
+- 逐帧用 MuJoCo 计算左右足端视觉网格最低点；
+- `ground_clearance_contact_aware: true` 时，若该帧至少一只脚被判为接触，则把接触脚
+  足底最低点对齐到 `ground_clearance_m`（可上可下，下压量由
+  `ground_clearance_max_drop_m` 限制）；非接触帧仍只向上抬；
 - 只调整根节点 `z`，不改关节角、IK 结果或其他 CSV 列；
-- 目标为足底最低点不低于 `ground_clearance_m`；
 - g1 不配置该字段，输出保持逐位不变。
 
 该校正用于消除接触锁定只约束踝体位置、足端网格仍可能因足部俯仰低于地面的残留穿地。
-校正后可用 `tool/motion_metrics.py` 复核 `sole_min_m` 与接触相足底高度。
+校正后会打印 `lift_frames / max_lift / drop_frames / max_drop / mean_abs / p95_abs`。
+需要保留原始 IK 残差时，应同时报告校正前的值；`tool/motion_metrics.py` 的残差基于
+最终 CSV，因此包含根节点 z 校正量。
 
 ---
 
@@ -246,12 +252,14 @@ python tool/motion_metrics.py --motion Form_1_stageii --robots g1 origo --json o
 | 模块 / 脚本 | 职责 |
 |---|---|
 | `origo_retarget.motion` | 源动作发现、CSV/NPZ 校验、CSV 读取与机器人识别 |
+| `origo_retarget.config` | 机器人 YAML 结构校验：未知字段、类型错误、目标侧无效字段告警 |
 | `origo_retarget.preview` | 生成 Web 三维回放 payload：关节顺序、帧、limit、NaN/越限帧、指标 |
 | `origo_retarget.pipeline` | replay → retarget → metrics 的无头编排与 `report.json` |
 | `scripts/retarget_task.py` | 调用 `origo_retarget.pipeline` 的任务入口 |
+| `scripts/check_regression.py` | 对 `report.json` 做质量门禁：状态、NaN、越限、IK 残差、接触悬空 |
 | `scripts/list_sources.py` | 列出可批量重定向的源动作文件 |
 | `scripts/preview_payload.py` | 输出 Web 三维回放 payload |
-| `scripts/validate_source.py` | 校验源 CSV / SMPL-X NPZ 是否为动作序列 |
+| `scripts/validate_source.py` | 校验机器人 CSV、SMPL 系或统一骨架 NPZ、BVH 和 GLB / glTF 动作 |
 
 这些入口只依赖标准库或本仓库现有环境，不依赖工作台：
 
@@ -260,6 +268,19 @@ python scripts/validate_source.py --workspace /path/to/Zeroth-Origo \
   --path dataset/ACCAD/Form_1_stageii.npz --source-type smplx
 python scripts/preview_payload.py --workspace /path/to/Zeroth-Origo \
   --motion output_data/robot_motion/walk_origo.csv --fps 30
+
+# 区间裁剪：关键点、CSV、指标都按 [start, end] 与 stride 输出
+python scripts/retarget_task.py --source motion.bvh --source-type bvh \
+  --target-robot origo --start-frame 600 --end-frame 899 --stride 1 \
+  --report output_data/runs/bvh_600_899/report.json
+
+# 统一骨架姿态校准开/关对照（默认开启）
+python scripts/retarget_task.py --source motion.bvh --source-type bvh \
+  --target-robot origo --no-auto-calibration --report output_data/runs/bvh_nocal/report.json
+
+# 质量门禁：任一项超阈值即返回非零
+python scripts/check_regression.py --report output_data/runs/bvh_600_899/report.json \
+  --max-pos-err 0.05 --max-rot-err 20 --max-contact-float 0.03
 ```
 
 `preview_payload.py` 输出：
@@ -270,9 +291,9 @@ python scripts/preview_payload.py --workspace /path/to/Zeroth-Origo \
 - 可选 `metrics`（由 `tool/motion_metrics.py --json` 生成）；
 - 可选 `source` 关键点骨架（由重定向关键点 PKL 生成）。
 
-工作台只调用这些入口并渲染 payload，不在工作流中重复实现关节顺序、CSV 布局或指标口径。完整契约见 [`docs/web-preview.md`](docs/web-preview.md)。
+工作台只调用这些入口并渲染 payload，不在工作流中重复实现关节顺序、CSV 布局或指标口径。BVH / GLB 使用 `origo-retarget` 内的原生解析器，不依赖外部动作转换工程。完整契约见 [`docs/web-preview.md`](docs/web-preview.md)。
 
-`validate_source.py` 会拒绝 `asset/smplx/SMPLX_NEUTRAL.npz` 等人体模型文件，要求 SMPL-X 动作 NPZ 包含 `trans`、`root_orient`、`pose_body`；机器人源要求 CSV 首行为数值且至少 8 列。
+`validate_source.py` 会拒绝 SMPL 系模型权重；SMPL 动作 NPZ 必须包含 `trans`、`root_orient`、`pose_body`，统一骨架 NPZ 必须包含骨骼名称、位置、四元数、FPS 和坐标系字段。BVH / GLB 由 `origo_retarget.importers` 原生解析并生成统一骨架 NPZ；BVH 长度单位根据骨段 OFFSET 自动识别。
 
 ## 依赖
 
@@ -390,6 +411,42 @@ python scripts/preview_payload.py --workspace /path/to/Zeroth-Origo \
       `asset_manifest.json` 的 `limits` / USD 五处同步）。
       重跑后左 yaw 不再被旧下界卡住（关节角由钉在 `-0.785` 变为可用到 `-1.571`），
       左小臂世界方向与 g1 的一致性由 39.1° 改善到 37.8°，IK 位置残差不变（0.0794 m）
+- [x] **修复统一骨架 GLB 的右足接触失效**：合成 toe 改为由骨盆横向轴推导的身体前向；
+      统一骨架的接触点改用世界系足底偏移，不再复用 SMPL 的 `(0,-0.055,0)` 局部偏移。
+      Cranberry GLB 的右足接触由 **0/3226 帧变为 2023/3226 帧**，左右足端平均高度
+      0.048 / 0.152 m → 0.044 / 0.047 m（修复前口径）
+- [x] **区间裁剪真正生效**：`--start-frame/--end-frame/--stride` 现在裁剪关键点与 CSV，
+      并按 stride 折算导出帧率；实测 60 帧请求由 3945 帧输出改为 60 帧
+- [x] **自动姿态校准可开关**：`--auto-calibration/--no-auto-calibration`，
+      `report.json` 记录 `auto_calibration_requested` 与关键点 pkl 内的校准元数据
+- [x] **前臂末端改为 `virtual_frames`**：不再在 `origo-retarget` 的 MJCF 副本里私加
+      `forearm_tip` body；本地 MJCF 与 `origo-description` 逐字节一致，运行期把声明的
+      局部点作为 MuJoCo site 加到内存模型
+- [x] **接触感知落地校正**：接触帧允许小幅下压，非接触帧仍只上抬；打印
+      `lift_frames / max_lift / drop_frames / max_drop / mean_abs / p95_abs`
+- [x] **posture 权重按关节组配置**：`posture_cost` 覆盖手臂、`thigh_yaw`、`ankle_roll`。
+      BVH 全片 >45° 帧间跳变 **12 → 7 次**、最大 75.6° → 61.8°；代价是 IK 姿态残差
+      12.66° → 13.48°、位置残差 4.12 → 4.17 cm（机器人 / SMPL 路线跳变也下降）
+- [x] **IK 参数配置化**：`ik_step_size` / `ik_max_iter` / `ik_convergence_threshold`
+      写入机器人配置与 `report.json`，不再隐式绑定 `model.opt.timestep`
+- [x] **指标增加肘部可达性**：`motion_metrics.py` 输出
+      `arm_reach_p50/p95/max_deg`、`arm_reach_target_max_deg`、`arm_frames_above_target`、
+      `arm_fraction_above_target`
+- [x] **配置 schema 校验与报告溯源**：`origo_retarget.config` 拒绝未知顶层字段与类型错误，
+      对目标侧不生效的四个 contact 参数给出告警；`report.json` 增加源文件 / 配置 / 模型
+      SHA-256 与 `origo-description` commit
+- [x] **质量门禁**：`scripts/check_regression.py` 对报告做状态、NaN、越限、IK 残差与
+      接触悬空阈值检查，超阈值返回非零
+- [x] **诊断工具增强**：`record_retarget_diagnostic.py` 增加 `--source-view three-quarter`、
+      `--source-view-yaw`、`--camera-lookat-z`、`--camera-elevation`，并在源骨架面板显示
+      逐帧接触状态
+- [x] **预览依赖进 `.venv`**：`uv pip install imageio imageio-ffmpeg Pillow` 后，
+      `.venv/bin/python tool/render_compare.py` 可直接离屏渲染
+- [ ] **SMPL 零位对齐（已评估，暂不启用）**：`asset/skeleton/mjcf/skeleton.xml` 的 rest pose
+      所有 body 都在 `(0,0,1)`，无有效骨长；用运动低运动帧替代后 300 帧样本的 IK 姿态残差
+      13.77° → 85.01°、位置残差 1.32 → 4.04 cm。需要先从 SMPL 模型生成真正的 rest pose
+- [ ] **手臂旋转任务（已评估，暂不启用）**：shoulder/arm 旋转权重 1.0 时 300 帧 BVH 样本
+      的 IK 姿态残差 9.35° → 53.45°，位置残差 2.91 → 2.94 cm；保持位置-only
 - [ ] 标注本地资产副本所依据的 `origo-description` 版本
 - [ ] 统一重定向配置格式，避免多套格式并存
 - [ ] 动作数据版本化（与训练仓库共享同一份）

@@ -974,22 +974,27 @@ def main() -> None:
 		source_robot_config_path=source_robot_config_path,
 		target_robot_config_path=target_robot_config_path,
 	)
+	# 导出区间只裁剪关键点负载，不改变交互式 viewer 的完整轨迹。
+	# stride > 1 时导出帧率按 stride 折算，避免下游把子采样动作按源帧率播放。
+	export_indices = select_frame_slice(retarget_keypoints.shape[0], args.start_frame, args.end_frame, args.stride)
+	export_fps = float(fps) / max(1, int(args.stride or 1))
 	save_keypoints_pkl(
 		output_path=keypoint_output_path,
 		keypoint_names=keypoint_names,
-		positions=retarget_keypoints,
-		quaternions=retarget_keypoint_quaternions,
-		fps=fps,
+		positions=retarget_keypoints[export_indices],
+		quaternions=retarget_keypoint_quaternions[export_indices],
+		fps=export_fps,
 		contact_names=contact_names,
-		contact_positions=contact_positions,
-		contact_speeds=contact_speeds,
-		contact_states=contact_states,
+		contact_positions=contact_positions[export_indices],
+		contact_speeds=contact_speeds[export_indices],
+		contact_states=contact_states[export_indices],
 		contact_vel_window=contact_vel_window,
 		contact_vel_threshold=contact_vel_threshold,
 		contact_height_threshold=contact_height_threshold,
 	)
+	print(f"exported_frames: {len(export_indices)} / {retarget_keypoints.shape[0]}, exported_fps: {export_fps:.6g}")
 
-	frame_ids = select_frame_slice(positions.shape[0], args.start_frame, args.end_frame, args.stride)
+	frame_ids = export_indices
 	if args.print_summary:
 		print_robot_summary(
 			motion_file=motion_file,

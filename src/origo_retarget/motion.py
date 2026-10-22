@@ -11,6 +11,7 @@ import csv
 import json
 import os
 import re
+import struct
 import zipfile
 from pathlib import Path
 from typing import Any
@@ -141,28 +142,90 @@ def validate_source(path: Path, source_type: str, workspace: Path | None = None)
       joint_count = 21
     result.update({"ok": True, "reason": "源机器人 CSV 可读取", "frame_count": frames, "columns": len(row), "previewable": len(row) == 7 + joint_count})
     return result
+  if source_type == "bvh":
+    if path.suffix.lower() != ".bvh":
+      result["reason"] = "BVH 动作需要 .bvh 文件"
+      return result
+    try:
+      with path.open("r", encoding="utf-8-sig", errors="replace") as file:
+        header = file.read(2_000_000)
+      frames = re.search(r"(?im)^\s*Frames:\s*(\d+)", header)
+      frame_time = re.search(r"(?im)^\s*Frame Time:\s*([0-9.eE+-]+)", header)
+      if "HIERARCHY" not in header or "MOTION" not in header or not frames or not frame_time:
+        raise ValueError("缺少 HIERARCHY、MOTION、Frames 或 Frame Time 字段")
+      frame_count = int(frames.group(1))
+      timestep = float(frame_time.group(1))
+      if frame_count <= 0 or timestep <= 0:
+        raise ValueError("帧数和帧间隔必须大于零")
+      result.update({"ok": True, "reason": "BVH 层级与动作头可读取", "frame_count": frame_count, "fps": 1.0 / timestep})
+    except (OSError, ValueError) as error:
+      result["reason"] = f"BVH 格式无效：{error}"
+    return result
+  if source_type == "glb":
+    if path.suffix.lower() not in {".glb", ".gltf"}:
+      result["reason"] = "GLB / glTF 动作需要 .glb 或 .gltf 文件"
+      return result
+    try:
+      if path.suffix.lower() == ".gltf":
+        document = json.loads(path.read_text(encoding="utf-8"))
+      else:
+        with path.open("rb") as file:
+          header = file.read(12)
+          if len(header) != 12:
+            raise ValueError("GLB 文件头不完整")
+          magic, version, total_length = struct.unpack("<4sII", header)
+          if magic != b"glTF" or version != 2 or total_length != path.stat().st_size:
+            raise ValueError("GLB 文件头无效或版本不是 2")
+          chunk_header = file.read(8)
+          if len(chunk_header) != 8:
+            raise ValueError("GLB 缺少 JSON 数据块")
+          chunk_length, chunk_type = struct.unpack("<II", chunk_header)
+          if chunk_type != 0x4E4F534A or chunk_length > total_length - 20:
+            raise ValueError("GLB JSON 数据块无效")
+          document = json.loads(file.read(chunk_length).decode("utf-8"))
+      animations = document.get("animations", [])
+      skins = document.get("skins", [])
+      if not animations:
+        raise ValueError("文件没有动画片段")
+      if not skins or not any(skin.get("joints") for skin in skins):
+        raise ValueError("文件没有可用的骨架关节")
+      result.update({"ok": True, "reason": "带骨架动画的 glTF 可读取", "animation_count": len(animations), "frame_count": None})
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError, ValueError, struct.error) as error:
+      result["reason"] = f"GLB / glTF 格式无效：{error}"
+    return result
   if source_type != "smplx":
     result["reason"] = f"未知源类型：{source_type}"
     return result
   if path.suffix.lower() != ".npz":
-    result["reason"] = "SMPL-X 路线需要 .npz 动作文件"
+    result["reason"] = "SMPL 系或统一骨架动作需要 .npz 文件"
     return result
   if workspace is not None and path.is_relative_to((workspace / "origo-retarget/asset/smplx").resolve()):
-    result["reason"] = "这是 SMPL-X 人体模型文件，不是动作序列；请选择包含 trans/root_orient/pose_body 的动作 NPZ"
+    result["reason"] = "这是 SMPL 系人体模型文件，不是动作序列；请选择动作 NPZ"
     return result
   try:
     with zipfile.ZipFile(path) as archive:
       names = set(archive.namelist())
       if {"shapedirs.npy", "posedirs.npy", "v_template.npy"} <= names:
-        result["reason"] = "这是 SMPL-X 人体模型文件，不是动作序列；请选择包含 trans/root_orient/pose_body 的动作 NPZ"
+        result["reason"] = "这是 SMPL 系人体模型文件，不是动作序列；请选择人体动作 NPZ"
+        return result
+      unified_fields = {"bone_names.npy", "positions.npy", "quaternions.npy", "framerate.npy", "up_axis.npy"}
+      if unified_fields <= names:
+        positions_shape = _npy_shape(archive.read("positions.npy"))
+        quaternions_shape = _npy_shape(archive.read("quaternions.npy"))
+        if not positions_shape or len(positions_shape) != 3 or positions_shape[-1] != 3:
+          result["reason"] = "统一骨架 NPZ 的 positions 维度无效"
+          return result
+        if quaternions_shape != (*positions_shape[:2], 4):
+          result["reason"] = "统一骨架 NPZ 的 quaternions 维度无效"
+          return result
+        result.update({"ok": True, "reason": "统一骨架动作 NPZ 可读取", "frame_count": positions_shape[0]})
         return result
       missing = [name for name in ("trans.npy", "root_orient.npy", "pose_body.npy") if name not in names]
       if missing:
-        result["reason"] = f"缺少 SMPL-X 动作字段：{', '.join(missing)}"
+        result["reason"] = f"NPZ 缺少 SMPL 系动作字段或统一骨架字段：{', '.join(missing)}"
         return result
-      trans = archive.read("trans.npy")
-      shape = _npy_shape(trans)
-      result.update({"ok": True, "reason": "SMPL-X 动作 NPZ 可读取", "frame_count": shape[0] if shape else None})
+      shape = _npy_shape(archive.read("trans.npy"))
+      result.update({"ok": True, "reason": "SMPL 系动作 NPZ 可读取", "frame_count": shape[0] if shape else None})
       return result
   except (OSError, zipfile.BadZipFile) as error:
     result["reason"] = f"无法读取 NPZ：{error}"
@@ -181,15 +244,23 @@ def discover_sources(workspace: Path, value: str | None = None) -> dict[str, Any
     raise ValueError(f"源目录不存在：{base}")
   files = []
   for path in _walk(base):
-    if not path.is_file() or path.suffix.lower() not in {".csv", ".npz"}:
+    suffix = path.suffix.lower()
+    if not path.is_file() or suffix not in {".csv", ".npz", ".bvh", ".glb", ".gltf"}:
       continue
+    source_type = {".csv": "robot", ".npz": "smplx", ".bvh": "bvh", ".glb": "glb", ".gltf": "glb"}[suffix]
     files.append({
       "name": path.name,
       "path": str(path.relative_to(workspace)) if path.is_relative_to(workspace) else str(path),
       "absolute_path": str(path),
-      "source_type": "smplx" if path.suffix.lower() == ".npz" else "robot",
+      "source_type": source_type,
       "size": path.stat().st_size,
       "modified": path.stat().st_mtime,
     })
   files.sort(key=lambda item: (item["path"]))
-  return {"root": str(base), "files": files, "counts": {"total": len(files), "csv": sum(1 for item in files if item["source_type"] == "robot"), "npz": sum(1 for item in files if item["source_type"] == "smplx")}}
+  return {"root": str(base), "files": files, "counts": {
+    "total": len(files),
+    "csv": sum(1 for item in files if item["source_type"] == "robot"),
+    "npz": sum(1 for item in files if item["source_type"] == "smplx"),
+    "bvh": sum(1 for item in files if item["source_type"] == "bvh"),
+    "glb": sum(1 for item in files if item["source_type"] == "glb"),
+  }}

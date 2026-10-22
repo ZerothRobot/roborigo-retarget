@@ -108,13 +108,24 @@ class RobotRetarget:
         contact_position_cost: float = 10.0,
         contact_points: dict | None = None,
         ground_clearance_m: float | None = None,
+        ground_clearance_contact_aware: bool = False,
+        ground_clearance_max_drop_m: float | None = 0.05,
+        arm_posture_cost: float = 0.0,
+        posture_cost: dict | None = None,
+        virtual_frames: dict | None = None,
+        ik_step_size: float | None = None,
+        ik_max_iter: int = 50,
+        ik_convergence_threshold: float = 0.001,
     ):
         self.xml_file = model_path
         self.keypoint_path = keypoint_path
         self.ik_match_table = ik_match_table
+        self.virtual_frames = self._normalize_virtual_frames(virtual_frames)
         self.model = self._load_model_with_ground(self.xml_file)
         self.data = mujoco.MjData(self.model)
-        self.max_iter = 50
+        self.max_iter = int(ik_max_iter)
+        self.ik_step_size = None if ik_step_size is None else float(ik_step_size)
+        self.ik_convergence_threshold = float(ik_convergence_threshold)
         self.damping = damping
         self.render_debug = render_debug
         self.joints_limit_offset_degrees = joints_limit_offset_degrees or {}
@@ -122,6 +133,11 @@ class RobotRetarget:
         self.contact_points = contact_points or {}
         self.contact_position_cost = float(contact_position_cost)
         self.ground_clearance_m = None if ground_clearance_m is None else float(ground_clearance_m)
+        self.ground_clearance_contact_aware = bool(ground_clearance_contact_aware)
+        self.ground_clearance_max_drop_m = None if ground_clearance_max_drop_m is None else float(ground_clearance_max_drop_m)
+        self.arm_posture_cost = float(arm_posture_cost)
+        self.posture_cost = dict(posture_cost or {})
+        self.arm_posture_task = None
         self.verbose = verbose
         self.solver = solver
         self.human_body_to_task = {}
@@ -156,6 +172,22 @@ class RobotRetarget:
         raise TypeError(
             "contact_body_names must be a list/tuple of body names or a legacy contact-body mapping"
         )
+
+    def _normalize_virtual_frames(self, virtual_frames):
+        """把配置里的 virtual_frames 归一化为 name -> (parent_body, np.ndarray)。"""
+        if not virtual_frames:
+            return {}
+        if not isinstance(virtual_frames, dict):
+            raise TypeError("virtual_frames must be a mapping")
+        normalized = {}
+        for name, entry in virtual_frames.items():
+            if not isinstance(entry, dict) or "parent" not in entry or "pos" not in entry:
+                raise ValueError(f"virtual_frames.{name} must contain parent and pos")
+            position = np.asarray(entry["pos"], dtype=np.float64)
+            if position.shape != (3,):
+                raise ValueError(f"virtual_frames.{name}.pos must have 3 values")
+            normalized[str(name).strip()] = (str(entry["parent"]).strip(), position)
+        return normalized
 
     def _load_model_with_ground(self, xml_file: str) -> mujoco.MjModel:
         """Load the robot XML and add a MuJoCo default-style ground (checker plane + skybox).
@@ -225,6 +257,18 @@ class RobotRetarget:
         ground.contype = 0
         ground.conaffinity = 0
 
+        # 配置声明的虚拟参考点：不进入机器人资产，只在运行期作为 site 挂到父 body 上。
+        for frame_name, (parent_name, local_position) in self.virtual_frames.items():
+            parent_body = spec.body(parent_name)
+            if parent_body is None:
+                raise ValueError(f"Missing virtual frame parent body: {parent_name}")
+            parent_body.add_site(
+                name=frame_name,
+                pos=[float(value) for value in local_position],
+                size=[0.004, 0.004, 0.004],
+                rgba=[1.0, 0.0, 0.0, 0.0],
+            )
+
         return spec.compile()
 
     def load_keypoints(self):
@@ -258,12 +302,28 @@ class RobotRetarget:
         # VELOCITY_LIMITS = {k: 3*np.pi for k in self.robot_motor_names.keys()}
         # self.ik_limits.append(mink.VelocityLimit(self.model, VELOCITY_LIMITS)) 
 
+        posture_weights = dict(self.posture_cost)
+        if not posture_weights and self.arm_posture_cost > 0.0:
+            # 兼容旧配置：arm_posture_cost 等价于给手臂两组关节同样的权重。
+            posture_weights = {"_arm_": self.arm_posture_cost, "elbow_pitch_joint": self.arm_posture_cost}
+        if posture_weights:
+            posture_cost = np.zeros(self.model.nv, dtype=np.float64)
+            for joint_id in range(self.model.njnt):
+                joint_name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_JOINT, joint_id) or ""
+                dof_address = int(self.model.jnt_dofadr[joint_id])
+                for substring, weight in posture_weights.items():
+                    if str(substring) in joint_name:
+                        posture_cost[dof_address] = max(posture_cost[dof_address], float(weight))
+            if np.any(posture_cost > 0.0):
+                self.arm_posture_task = mink.PostureTask(self.model, cost=posture_cost, lm_damping=1.0)
+
         for keypoint_name, entry in self.ik_match_table.items():
             robot_frame, pos_weight, rot_weight = entry
             if pos_weight != 0 or rot_weight != 0:
+                frame_type = "site" if robot_frame in self.virtual_frames else "body"
                 task = mink.FrameTask(
                     frame_name=robot_frame,
-                    frame_type="body",
+                    frame_type=frame_type,
                     position_cost=pos_weight,
                     orientation_cost=rot_weight,
                     lm_damping=1,
@@ -275,7 +335,9 @@ class RobotRetarget:
                 self.tasks.append(task)
                 self.robot_frame_names.append(robot_frame)
                 self.task_errors[task] = []
-        pass
+
+        if self.arm_posture_task is not None:
+            self.tasks.append(self.arm_posture_task)
 
     def _build_contact_name_to_body(self) -> dict:
         """解析「源接触名 -> 目标 body」。
@@ -544,7 +606,7 @@ class RobotRetarget:
     def error(self):
         return np.linalg.norm(
             np.concatenate(
-                [task.compute_error(self.configuration) for task in self.tasks]
+                [task.cost * task.compute_error(self.configuration) for task in self.tasks]
             )
         )
     
@@ -709,10 +771,12 @@ class RobotRetarget:
         try:
             for frame_idx in tqdm(range(self.num_frames), desc="Retargeting", unit="frame"):
                 start_time = time.time()
+                if self.arm_posture_task is not None:
+                    self.arm_posture_task.set_target(self.configuration.q.copy())
                 self.update_targets(frame_idx)
 
                 curr_error = self.error()
-                dt = self.configuration.model.opt.timestep
+                dt = self.ik_step_size if self.ik_step_size is not None else self.configuration.model.opt.timestep
 
                 vel = mink.solve_ik(
                     self.configuration, self.tasks, dt, self.solver, self.damping, limits=self.ik_limits
@@ -720,9 +784,9 @@ class RobotRetarget:
                 self.configuration.integrate_inplace(vel, dt)
                 next_error = self.error()
                 num_iter = 0
-                while curr_error - next_error > 0.001 and num_iter < self.max_iter:
+                while curr_error - next_error > self.ik_convergence_threshold and num_iter < self.max_iter:
                     curr_error = next_error
-                    dt = self.configuration.model.opt.timestep
+                    dt = self.ik_step_size if self.ik_step_size is not None else self.configuration.model.opt.timestep
                     vel = mink.solve_ik(
                         self.configuration, self.tasks, dt, self.solver, self.damping, limits=self.ik_limits
                     )
@@ -753,8 +817,8 @@ class RobotRetarget:
             if viewer is not None:
                 viewer.close()
     
-    def _foot_geometry_entries(self):
-        """收集足端视觉 geom，用于落地校正。"""
+    def _foot_geometry_entries_by_side(self):
+        """按 left / right 分组收集足端可视 geom，用于落地校正。"""
         names = set()
         for spec in self.contact_points.values():
             body = self._resolve_contact_point_body(spec)
@@ -764,14 +828,19 @@ class RobotRetarget:
             if "calf" in str(key) or "foot" in str(key) or "ankle" in str(key):
                 names.add(str(entry[0]))
         names.update(str(name) for name in self.contact_body_names if "foot" in str(name) or "toe" in str(name) or "ankle" in str(name))
-        body_ids = set()
+        body_sides = {}
         for name in names:
             body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, name)
-            if body_id >= 0:
-                body_ids.add(int(body_id))
-        entries = []
+            if body_id < 0:
+                continue
+            if "left" in name:
+                body_sides[int(body_id)] = "left"
+            elif "right" in name:
+                body_sides[int(body_id)] = "right"
+        entries = {"left": [], "right": []}
         for geom_id in range(self.model.ngeom):
-            if int(self.model.geom_bodyid[geom_id]) not in body_ids:
+            side = body_sides.get(int(self.model.geom_bodyid[geom_id]))
+            if side is None:
                 continue
             if self.model.geom_contype[geom_id] != 0 or self.model.geom_conaffinity[geom_id] != 0:
                 continue
@@ -789,8 +858,13 @@ class RobotRetarget:
                 payload = np.asarray(self.model.geom_size[geom_id], dtype=np.float64)
             else:
                 continue
-            entries.append((geom_id, geom_type, payload))
+            entries[side].append((geom_id, geom_type, payload))
         return entries
+
+    def _foot_geometry_entries(self):
+        """收集足端视觉 geom，用于落地校正。"""
+        by_side = self._foot_geometry_entries_by_side()
+        return by_side["left"] + by_side["right"]
 
     @staticmethod
     def _geom_lowest_z(data, geom_id, geom_type, payload):
@@ -811,26 +885,70 @@ class RobotRetarget:
         return float("nan")
 
     def _apply_ground_clearance(self, result):
-        """把足端最低点抬到地面以上；只改根节点 z，不改关节。"""
+        """足底落地校正：默认抬根 z；接触感知模式下同时允许小幅下压。
+
+        只在根节点 z 上修正，不改关节角。若某帧至少一只脚被判为接触，则把该脚
+        足底最低点对齐到 ``ground_clearance_m``（可上可下，下压量受
+        ``ground_clearance_max_drop_m`` 限制）；非接触帧仍只向上抬，避免穿地。
+        """
         if self.ground_clearance_m is None:
             return result
-        geoms = self._foot_geometry_entries()
-        if not geoms:
+        by_side = self._foot_geometry_entries_by_side()
+        if not by_side["left"] and not by_side["right"]:
             return result
         data = self.configuration.data
-        raw = np.zeros(result.shape[0], dtype=np.float64)
-        for index in range(result.shape[0]):
+        num_frames = result.shape[0]
+        raw = np.zeros(num_frames, dtype=np.float64)
+        up_only = np.zeros(num_frames, dtype=np.float64)
+        contact_aware = bool(self.ground_clearance_contact_aware) and bool(self.contact_targets)
+        side_active = {"left": np.zeros(num_frames, dtype=bool), "right": np.zeros(num_frames, dtype=bool)}
+        for target in self.contact_targets:
+            body_name = str(target.get("body_name", ""))
+            side = "left" if "left" in body_name else "right" if "right" in body_name else None
+            if side is None:
+                continue
+            for state_index in target.get("contact_state_indices", []):
+                side_active[side] |= np.asarray(self.contact_seq[:, int(state_index)], dtype=bool)
+        for index in range(num_frames):
             data.qpos[:] = result[index]
             mujoco.mj_forward(self.model, data)
-            lowest = min(self._geom_lowest_z(data, geom_id, geom_type, payload) for geom_id, geom_type, payload in geoms)
-            raw[index] = max(0.0, float(self.ground_clearance_m) - lowest)
-        if not np.any(raw > 1e-9):
+            lows = {}
+            for side in ("left", "right"):
+                if by_side[side]:
+                    lows[side] = min(
+                        self._geom_lowest_z(data, geom_id, geom_type, payload)
+                        for geom_id, geom_type, payload in by_side[side]
+                    )
+            if not lows:
+                continue
+            lowest = min(lows.values())
+            up_only[index] = max(0.0, float(self.ground_clearance_m) - lowest)
+            active_lows = [lows[side] for side in ("left", "right") if contact_aware and side_active[side][index] and side in lows]
+            if active_lows:
+                raw[index] = float(self.ground_clearance_m) - min(active_lows)
+            else:
+                raw[index] = up_only[index]
+        if self.ground_clearance_max_drop_m is not None:
+            raw = np.maximum(raw, -abs(float(self.ground_clearance_max_drop_m)))
+        if contact_aware and num_frames >= 3:
+            padded = np.pad(raw, (1, 1), mode="edge")
+            smoothed = np.convolve(padded, np.ones(3) / 3.0, mode="valid")
+            raw = np.maximum(smoothed, up_only)
+        if not np.any(np.abs(raw) > 1e-9):
             return result
-        corrected = raw
         result = result.copy()
-        result[:, 2] += corrected
+        result[:, 2] += raw
         if self.verbose:
-            print(f"[ground clearance] corrected {int(np.count_nonzero(corrected > 1e-9))} frames, max lift {float(corrected.max()):.4f} m")
+            lift = raw[raw > 1e-9]
+            drop = raw[raw < -1e-9]
+            print(
+                "[ground clearance] "
+                f"contact_aware={contact_aware} "
+                f"corrected={int(np.count_nonzero(np.abs(raw) > 1e-9))} "
+                f"lift_frames={int(lift.size)} max_lift={float(lift.max()) if lift.size else 0.0:.4f} m "
+                f"drop_frames={int(drop.size)} max_drop={float(-drop.min()) if drop.size else 0.0:.4f} m "
+                f"mean_abs={float(np.mean(np.abs(raw))):.4f} m p95_abs={float(np.percentile(np.abs(raw), 95)):.4f} m"
+            )
         return result
 
     def save_results_as_csv(self, output_path):
@@ -902,6 +1020,19 @@ if  __name__ == "__main__":
     contact_points = config.get("contact_points")
     ground_clearance_m = config.get("ground_clearance_m")
     contact_position_cost = config.get("contact_pos_fixed_factor", 10.0)
+    posture_cost = config.get("posture_cost")
+    virtual_frames = config.get("virtual_frames")
+    ik_step_size = config.get("ik_step_size")
+    ik_max_iter = int(config.get("ik_max_iter", 50))
+    ik_convergence_threshold = float(config.get("ik_convergence_threshold", 0.001))
+    if verbose_mode:
+        print(
+            "[ik] "
+            f"step_size={ik_step_size if ik_step_size is not None else 'model.timestep'} "
+            f"max_iter={ik_max_iter} convergence_threshold={ik_convergence_threshold} "
+            f"posture_groups={list((posture_cost or {}).keys())} "
+            f"virtual_frames={list((virtual_frames or {}).keys())}"
+        )
     
     robot_retarget = RobotRetarget(
         model_path=robot_xml_path,
@@ -915,6 +1046,14 @@ if  __name__ == "__main__":
         contact_position_cost=contact_position_cost,
         contact_points=contact_points,
         ground_clearance_m=ground_clearance_m,
+        ground_clearance_contact_aware=bool(config.get("ground_clearance_contact_aware", False)),
+        ground_clearance_max_drop_m=config.get("ground_clearance_max_drop_m", 0.05),
+        arm_posture_cost=float(config.get("arm_posture_cost", 0.0)),
+        posture_cost=posture_cost,
+        virtual_frames=virtual_frames,
+        ik_step_size=None if ik_step_size is None else float(ik_step_size),
+        ik_max_iter=ik_max_iter,
+        ik_convergence_threshold=ik_convergence_threshold,
     )
 
     robot_retarget.retarget()

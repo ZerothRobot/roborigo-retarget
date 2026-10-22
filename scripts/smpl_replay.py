@@ -35,11 +35,8 @@ import threading
 import time
 from pathlib import Path
 
-import glfw
 import mujoco
-import mujoco.viewer
 import numpy as np
-import torch
 import yaml
 from scipy.spatial.transform import Rotation
 from tqdm import tqdm
@@ -81,6 +78,10 @@ DERIVED_BODY_CENTERS = {
 }
 
 REPLAY_BODY_NAMES = list(SKELETON_TO_SMPL.keys()) + list(DERIVED_BODY_CENTERS.keys())
+
+# 统一骨架没有 SMPL 的足端局部坐标约定，接触点直接按世界系向下偏移足底高度。
+# 该值只用于源侧接触检测（高度/速度），不参与目标机器人接触锁定。
+UNIFIED_SOLE_OFFSET_M = 0.055
 
 BODY_CHILDREN = {
 	"left_up_leg": "left_leg",
@@ -390,6 +391,19 @@ def parse_args() -> argparse.Namespace:
 		help="Generate outputs without launching the MuJoCo viewer.",
 	)
 	parser.add_argument(
+		"--auto-calibration",
+		dest="auto_calibration",
+		action="store_true",
+		default=True,
+		help="统一骨架输入：把低运动参考帧姿态校准到机器人零位（默认开启，属诊断选项）。",
+	)
+	parser.add_argument(
+		"--no-auto-calibration",
+		dest="auto_calibration",
+		action="store_false",
+		help="统一骨架输入：关闭自动姿态校准，保留源骨骼四元数。",
+	)
+	parser.add_argument(
 		"--robot-config",
 		type=Path,
 		default=DEFAULT_ROBOT_CONFIG_PATH,
@@ -471,6 +485,35 @@ def load_derived_body_centers_config(config_path: Path) -> dict[str, tuple[str, 
 			)
 		derived[str(name).strip()] = (str(pair[0]).strip(), str(pair[1]).strip())
 	return derived
+
+
+def load_virtual_frames_config(config_path: Path) -> dict[str, tuple[str, np.ndarray]]:
+	"""读取目标配置中可选的 ``virtual_frames`` 段：名字 -> (父 body, 局部位置)。
+
+	用于表达目标模型上没有独立 body、但重定向需要跟踪的参考点（例如 Origo 前臂
+	远端）。运行期把它作为 MuJoCo site 加到模型里，不改动机器人资产本身。
+	"""
+	if not config_path.exists():
+		raise FileNotFoundError(f"Config file not found: {config_path}")
+	with config_path.open("r", encoding="utf-8") as f:
+		config = yaml.safe_load(f) or {}
+	value = config.get("virtual_frames")
+	if value is None:
+		return {}
+	if not isinstance(value, dict):
+		raise ValueError(f"'virtual_frames' must be a mapping in: {config_path}")
+
+	frames: dict[str, tuple[str, np.ndarray]] = {}
+	for name, entry in value.items():
+		if not isinstance(entry, dict) or "parent" not in entry or "pos" not in entry:
+			raise ValueError(
+				f"'virtual_frames.{name}' must contain parent and pos in: {config_path}"
+			)
+		position = np.asarray(entry["pos"], dtype=np.float64)
+		if position.shape != (3,):
+			raise ValueError(f"'virtual_frames.{name}.pos' must have 3 values in: {config_path}")
+		frames[str(name).strip()] = (str(entry["parent"]).strip(), position)
+	return frames
 
 
 def load_skeleton_links_config(config_path: Path) -> dict[str, tuple[str, str]]:
@@ -878,14 +921,26 @@ def resolve_target_body_position(
 	data: mujoco.MjData,
 	body_name: str,
 	derived_centers: dict[str, tuple[str, str]],
+	virtual_frames: dict[str, tuple[str, np.ndarray]] | None = None,
 ) -> np.ndarray:
-	"""按名取目标模型中的 body 位置；名字命中 ``derived_centers`` 时取两 body 的中点。"""
+	"""按名取目标模型中的参考点位置。
+
+	名字优先匹配 ``derived_centers``（两 body 中点），其次 ``virtual_frames``
+	（父 body 位置 + 父 body 朝向旋转的局部偏移），最后是 MJCF body。
+	"""
 	if body_name in derived_centers:
 		left_name, right_name = derived_centers[body_name]
 		return 0.5 * (
-			resolve_target_body_position(model, data, left_name, derived_centers)
-			+ resolve_target_body_position(model, data, right_name, derived_centers)
+			resolve_target_body_position(model, data, left_name, derived_centers, virtual_frames)
+			+ resolve_target_body_position(model, data, right_name, derived_centers, virtual_frames)
 		)
+	if virtual_frames and body_name in virtual_frames:
+		parent_name, local_position = virtual_frames[body_name]
+		parent_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, parent_name)
+		if parent_id < 0:
+			raise ValueError(f"Missing virtual frame parent body in MJCF: {parent_name}")
+		rotation = data.xmat[parent_id].reshape(3, 3)
+		return data.xpos[parent_id] + rotation @ local_position
 	body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, body_name)
 	if body_id < 0:
 		raise ValueError(f"Missing robot body in MJCF: {body_name}")
@@ -898,6 +953,7 @@ def compute_robot_link_lengths(
 ) -> dict[str, float]:
 	robot_links = load_robot_links_config(config_path)
 	derived_centers = load_derived_body_centers_config(config_path)
+	virtual_frames = load_virtual_frames_config(config_path)
 	if not robot_mjcf_path.exists():
 		raise FileNotFoundError(f"Robot MJCF file not found: {robot_mjcf_path}")
 
@@ -907,8 +963,8 @@ def compute_robot_link_lengths(
 
 	link_lengths: dict[str, float] = {}
 	for link_name, (start_body, end_body) in robot_links.items():
-		start_pos = resolve_target_body_position(model, data, start_body, derived_centers)
-		end_pos = resolve_target_body_position(model, data, end_body, derived_centers)
+		start_pos = resolve_target_body_position(model, data, start_body, derived_centers, virtual_frames)
+		end_pos = resolve_target_body_position(model, data, end_body, derived_centers, virtual_frames)
 
 		link_lengths[link_name] = float(np.linalg.norm(end_pos - start_pos))
 
@@ -1009,6 +1065,33 @@ def resolve_contact_positions(
 	return contact_positions
 
 
+def resolve_unified_contact_positions(
+	positions: np.ndarray,
+	contact_links: tuple[str, ...],
+) -> np.ndarray:
+	"""统一骨架的接触点：足端按世界系向下偏移，避免复用 SMPL 的局部坐标约定。
+
+	统一骨架的足骨局部坐标由各自的 DCC 导出决定，左右不保证同向；若继续沿用
+	SMPL 的 ``(0, -0.055, 0)`` 局部偏移，右足会在世界系指向 +z，接触检测恒为
+	False（Cranberry GLB 实测 0/3226 帧）。
+	"""
+	body_slots = {name: idx for idx, name in enumerate(REPLAY_BODY_NAMES)}
+	contact_positions = np.zeros((positions.shape[0], len(contact_links), 3), dtype=np.float32)
+	for contact_idx, body_name in enumerate(contact_links):
+		if body_name in body_slots:
+			contact_positions[:, contact_idx, :] = positions[:, body_slots[body_name], :]
+		elif body_name.endswith("_foot_end"):
+			foot_name = body_name.replace("_foot_end", "_foot")
+			if foot_name not in body_slots:
+				raise ValueError(f"Missing unified foot body for contact: {body_name}")
+			contact_positions[:, contact_idx, :] = positions[:, body_slots[foot_name], :]
+		else:
+			raise ValueError(f"Missing unified contact body: {body_name}")
+		if body_name.endswith("_foot_end"):
+			contact_positions[:, contact_idx, 2] -= UNIFIED_SOLE_OFFSET_M
+	return contact_positions
+
+
 def compute_windowed_point_speeds(
 	point_positions: np.ndarray,
 	fps: float,
@@ -1048,13 +1131,17 @@ def compute_contact_sequence(
 	vel_window: int,
 	vel_threshold: float,
 	height_threshold: float,
+	unified_source: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-	contact_positions = resolve_contact_positions(
-		positions=positions,
-		quaternions=quaternions,
-		contact_links=contact_links,
-		skeleton_mjcf_path=skeleton_mjcf_path,
-	)
+	if unified_source:
+		contact_positions = resolve_unified_contact_positions(positions, contact_links)
+	else:
+		contact_positions = resolve_contact_positions(
+			positions=positions,
+			quaternions=quaternions,
+			contact_links=contact_links,
+			skeleton_mjcf_path=skeleton_mjcf_path,
+		)
 	contact_speeds = compute_windowed_point_speeds(
 		contact_positions,
 		fps=fps,
@@ -1788,6 +1875,26 @@ def _is_y_up(trans: np.ndarray, root_orient: np.ndarray) -> bool:
 
 def load_motion_arrays(motion_file: Path) -> tuple[dict[str, np.ndarray], str, float]:
 	data = np.load(motion_file, allow_pickle=True)
+	if {"bone_names", "positions", "quaternions", "framerate", "up_axis"} <= set(data.files):
+		if str(np.asarray(data["up_axis"]).item()).upper() != "Z":
+			raise ValueError("统一动作 NPZ 必须使用 Z-up 坐标系")
+		positions = np.asarray(data["positions"], dtype=np.float32)
+		quaternions = np.asarray(data["quaternions"], dtype=np.float32)
+		bone_names = np.asarray(data["bone_names"]).astype(str).tolist()
+		if positions.ndim != 3 or positions.shape[1:] != (len(bone_names), 3):
+			raise ValueError("统一动作 positions 维度必须为 [帧数, 骨骼数, 3]")
+		if quaternions.shape != (*positions.shape[:2], 4):
+			raise ValueError("统一动作 quaternions 维度必须为 [帧数, 骨骼数, 4]")
+		fps = float(np.asarray(data["framerate"]).item())
+		if fps <= 0 or not np.isfinite(fps):
+			raise ValueError(f"统一动作 FPS 无效：{fps}")
+		motion = {
+			"unified_positions": positions,
+			"unified_quaternions": quaternions,
+			"bone_names": np.asarray(bone_names),
+			"source_format": np.asarray(data["source_format"]).item() if "source_format" in data.files else "unknown",
+		}
+		return motion, "neutral", fps
 
 	required = ["trans", "root_orient", "pose_body"]
 	missing = [key for key in required if key not in data.files]
@@ -1795,9 +1902,9 @@ def load_motion_arrays(motion_file: Path) -> tuple[dict[str, np.ndarray], str, f
 		raise KeyError(f"Missing required motion fields: {missing}")
 
 	surface_model_type = str(np.asarray(data["surface_model_type"]).item()).strip().lower()
-	if surface_model_type not in {"smpl", "smplx"}:
+	if surface_model_type not in {"smpl", "smplh", "smplx"}:
 		raise ValueError(
-			"Only surface_model_type='smpl' or 'smplx' is supported, got "
+			"surface_model_type must be 'smpl', 'smplh', or 'smplx', got "
 			f"'{surface_model_type}'."
 		)
 
@@ -1890,6 +1997,8 @@ def compute_joint_positions(
 	chunk_size: int,
 	progress_desc: str | None = None,
 ) -> np.ndarray:
+	import torch
+
 	num_frames = motion["trans"].shape[0]
 	num_betas = int(body_model.num_betas)
 	betas = torch.as_tensor(motion["betas"][:num_betas], dtype=torch.float32, device=device)
@@ -1931,22 +2040,23 @@ def compute_joint_positions(
 				"body_pose": pose_body[start:stop],
 				"return_verts": False,
 			}
-			if motion["surface_model_type"] == "smplx":
+			if motion["surface_model_type"] in {"smplx", "smplh"}:
 				expression_dim = int(getattr(body_model, "num_expression_coeffs", 10))
-				if expression is not None:
-					model_inputs["expression"] = expression[start:stop, :expression_dim]
-				else:
-					model_inputs["expression"] = torch.zeros(
-						(batch_size, expression_dim),
-						dtype=torch.float32,
-						device=device,
-					)
+				if motion["surface_model_type"] == "smplx":
+					if expression is not None:
+						model_inputs["expression"] = expression[start:stop, :expression_dim]
+					else:
+						model_inputs["expression"] = torch.zeros(
+							(batch_size, expression_dim),
+							dtype=torch.float32,
+							device=device,
+						)
 				if pose_hand is not None and pose_hand.shape[1] == 90:
 					model_inputs["left_hand_pose"] = pose_hand[start:stop, :45]
 					model_inputs["right_hand_pose"] = pose_hand[start:stop, 45:]
-				if pose_jaw is not None and pose_jaw.shape[1] == 3:
+				if motion["surface_model_type"] == "smplx" and pose_jaw is not None and pose_jaw.shape[1] == 3:
 					model_inputs["jaw_pose"] = pose_jaw[start:stop]
-				if pose_eye is not None and pose_eye.shape[1] == 6:
+				if motion["surface_model_type"] == "smplx" and pose_eye is not None and pose_eye.shape[1] == 6:
 					model_inputs["leye_pose"] = pose_eye[start:stop, :3]
 					model_inputs["reye_pose"] = pose_eye[start:stop, 3:]
 				# smplx registers default *_pose params with batch size 1; if the motion
@@ -1957,9 +2067,10 @@ def compute_joint_positions(
 						(batch_size, dim), dtype=torch.float32, device=device
 					)
 
-				model_inputs.setdefault("jaw_pose", _zeros(3))
-				model_inputs.setdefault("leye_pose", _zeros(3))
-				model_inputs.setdefault("reye_pose", _zeros(3))
+				if motion["surface_model_type"] == "smplx":
+					model_inputs.setdefault("jaw_pose", _zeros(3))
+					model_inputs.setdefault("leye_pose", _zeros(3))
+					model_inputs.setdefault("reye_pose", _zeros(3))
 				left_hand_dim = int(
 					getattr(body_model, "num_pca_comps", 0)
 				) if getattr(body_model, "use_pca", False) else 45
@@ -2197,6 +2308,134 @@ def symmetrize_hip_joints(
 	return positions
 
 
+def _normalize_bone_name(name: str) -> str:
+	return "".join(character.lower() for character in name if character.isalnum())
+
+
+def align_unified_link_quaternions(
+	positions: np.ndarray,
+	quaternions_wxyz: np.ndarray,
+	fps: float,
+) -> tuple[np.ndarray, dict[str, object]]:
+	"""Infer each bone's local axis from its own low-motion reference pose."""
+	aligned = quaternions_wxyz.copy()
+	reference_frame, selection = select_auto_reference_frame(positions, quaternions_wxyz, fps)
+	window = int(selection["window_frames"])
+	start = max(0, reference_frame - window // 2)
+	stop = min(positions.shape[0], start + window)
+	body_slots = {name: idx for idx, name in enumerate(SKELETON_TO_SMPL)}
+	corrections: dict[str, float] = {}
+	for parent_name, child_name in BODY_CHILDREN.items():
+		parent_idx, child_idx = body_slots[parent_name], body_slots[child_name]
+		bone_vectors = positions[start:stop, child_idx] - positions[start:stop, parent_idx]
+		lengths = np.linalg.norm(bone_vectors, axis=-1)
+		valid = lengths > 1e-5
+		if not np.any(valid):
+			continue
+		unit_world = bone_vectors[valid] / lengths[valid, None]
+		q_xyzw = quaternions_wxyz[start:stop, parent_idx][valid][:, [1, 2, 3, 0]]
+		local_axes = Rotation.from_quat(q_xyzw).inv().apply(unit_world)
+		local_axis = np.median(local_axes, axis=0)
+		local_axis_norm = float(np.linalg.norm(local_axis))
+		if local_axis_norm < 1e-5:
+			local_axis = local_axes[0]
+		else:
+			local_axis /= local_axis_norm
+		max_adjustment = 0.0
+		for frame_idx, vector in enumerate(positions[:, child_idx] - positions[:, parent_idx]):
+			if np.linalg.norm(vector) < 1e-5:
+				continue
+			q = aligned[frame_idx, parent_idx]
+			axis_world = quat_rotate_vector_wxyz(q, local_axis)
+			correction = quat_from_two_vectors(axis_world, vector)
+			angle = 2.0 * np.arccos(np.clip(abs(float(correction[0])), 0.0, 1.0))
+			max_adjustment = max(max_adjustment, float(angle))
+			aligned[frame_idx, parent_idx] = quat_multiply_wxyz(correction, q)
+		corrections[parent_name] = float(np.degrees(max_adjustment))
+	return aligned, {
+		"method": "source_reference_pose_bone_axis_inference",
+		"reference_frame": reference_frame,
+		"window_frames": window,
+		"max_axis_correction_deg": corrections,
+	}
+
+
+def compute_unified_forward(positions: np.ndarray) -> np.ndarray:
+	"""由骨盆左右髋的横向轴推导身体前向（世界系，水平面内）。"""
+	body_slots = {name: index for index, name in enumerate(REPLAY_BODY_NAMES)}
+	lateral = positions[:, body_slots["right_up_leg"], :] - positions[:, body_slots["left_up_leg"], :]
+	lateral_xy = lateral.copy()
+	lateral_xy[:, 2] = 0.0
+	lateral_norm = np.linalg.norm(lateral_xy, axis=1)
+	valid = lateral_norm > 1e-6
+	forward = np.zeros_like(lateral_xy)
+	forward[valid, 0] = -lateral_xy[valid, 1] / lateral_norm[valid]
+	forward[valid, 1] = lateral_xy[valid, 0] / lateral_norm[valid]
+	return forward
+
+
+def build_unified_replay_buffers(
+	motion: dict[str, np.ndarray], fps: float, translation_offset: np.ndarray
+) -> tuple[np.ndarray, np.ndarray, float, str]:
+	"""把统一动作骨架轨迹映射为现有 SMPL 语义关键点序列。"""
+	mapping_path = Path("config/skeleton/source_bone_mappings.yaml")
+	with mapping_path.open("r", encoding="utf-8") as file:
+		mapping = yaml.safe_load(file) or {}
+	aliases = mapping.get("canonical_bones", {})
+	if not isinstance(aliases, dict):
+		raise ValueError(f"骨骼映射配置无效：{mapping_path}")
+	names = [str(name) for name in motion["bone_names"]]
+	indices = {}
+	for index, name in enumerate(names):
+		indices.setdefault(_normalize_bone_name(name), index)
+	canonical = list(SKELETON_TO_SMPL.keys())
+	missing = []
+	selected: dict[str, int] = {}
+	for name in canonical:
+		choices = aliases.get(name, [name])
+		if isinstance(choices, str):
+			choices = [choices]
+		index = next((indices[_normalize_bone_name(str(alias))] for alias in choices if _normalize_bone_name(str(alias)) in indices), None)
+		if index is None:
+			missing.append(f"{name}（候选：{', '.join(map(str, choices))}）")
+		else:
+			selected[name] = index
+	if missing:
+		raise ValueError("源骨架缺少必需骨骼映射：" + "; ".join(missing))
+
+	source_positions = motion["unified_positions"]
+	source_quaternions = motion["unified_quaternions"]
+	positions = np.zeros((source_positions.shape[0], len(REPLAY_BODY_NAMES), 3), dtype=np.float32)
+	quaternions = np.zeros((source_positions.shape[0], len(REPLAY_BODY_NAMES), 4), dtype=np.float32)
+	body_slots = {name: index for index, name in enumerate(REPLAY_BODY_NAMES)}
+	for name, source_index in selected.items():
+		target_index = body_slots[name]
+		positions[:, target_index] = source_positions[:, source_index] + translation_offset
+		# 统一骨架轨迹使用 xyzw；当前重定向代码使用 wxyz。
+		quaternions[:, target_index] = source_quaternions[:, source_index][:, [3, 0, 1, 2]]
+	# 源骨架没有独立 toe 骨时，用骨盆横向轴推导身体前向，再沿前向补一个足尖点。
+	# 不使用身体局部 ±Y：不同 GLB 的足骨局部坐标约定不同，左右会镜像，
+	# 之后 align_unified_link_quaternions 会据此推断出相反的足部轴，导致接触点
+	# 一侧朝下、一侧朝上（Cranberry 右足接触因此恒为 False）。
+	forward = compute_unified_forward(positions)
+	for name in ("left_toe", "right_toe"):
+		if selected[name] == selected.get(name.replace("_toe", "_foot")):
+			target_index = body_slots[name]
+			# 合成足尖直接落到足底高度：统一骨架没有足部几何，接触检测需要脚底而不是踝心。
+			positions[:, target_index] += forward * 0.12
+			positions[:, target_index, 2] -= UNIFIED_SOLE_OFFSET_M
+	for name, (left_name, right_name) in DERIVED_BODY_CENTERS.items():
+		target_index = body_slots[name]
+		left_index, right_index = body_slots[left_name], body_slots[right_name]
+		positions[:, target_index] = 0.5 * (positions[:, left_index] + positions[:, right_index])
+		quaternions[:, target_index] = average_quaternions_wxyz(
+			quaternions[:, left_index], quaternions[:, right_index]
+		)
+	quaternions, axis_alignment = align_unified_link_quaternions(positions, quaternions, fps)
+	motion["axis_alignment"] = axis_alignment
+	return positions, quaternions, fps, "neutral"
+
+
 def build_replay_buffers(
 	motion_file: Path,
 	smpl_model_path: Path,
@@ -2206,6 +2445,8 @@ def build_replay_buffers(
 	translation_offset: np.ndarray,
 ) -> tuple[np.ndarray, np.ndarray, float, str]:
 	motion, inferred_gender, fps = load_motion_arrays(motion_file)
+	if "unified_positions" in motion:
+		return build_unified_replay_buffers(motion, fps, translation_offset)
 	gender = normalize_gender(inferred_gender, gender_override)
 	num_betas = int(min(10, max(1, motion["betas"].shape[0])))
 
@@ -2277,6 +2518,169 @@ def print_summary(
 	print(f"duration_sec: {duration:.3f}")
 
 
+def select_auto_reference_frame(
+	positions: np.ndarray,
+	quaternions_wxyz: np.ndarray,
+	fps: float,
+) -> tuple[int, dict[str, float]]:
+	"""Select a low-motion reference frame from whole-body translation and rotation."""
+	if positions.shape[0] == 0 or positions.shape[1] == 0:
+		raise ValueError("Automatic calibration requires non-empty keypoint trajectories")
+	if positions.shape[0] == 1:
+		return 0, {"reference_score": 0.0, "window_frames": 1}
+
+	linear = np.linalg.norm(np.diff(positions.astype(np.float64), axis=0), axis=-1)
+	dots = np.sum(quaternions_wxyz[1:] * quaternions_wxyz[:-1], axis=-1)
+	angular = 2.0 * np.arccos(np.clip(np.abs(dots), 0.0, 1.0))
+	linear_score = np.median(linear, axis=1)
+	angular_score = np.median(angular, axis=1)
+	linear_scale = float(np.median(linear_score[linear_score > 1e-8])) if np.any(linear_score > 1e-8) else 0.0
+	angular_scale = float(np.median(angular_score[angular_score > 1e-8])) if np.any(angular_score > 1e-8) else 0.0
+	if linear_scale > 0.0:
+		linear_score /= linear_scale
+	if angular_scale > 0.0:
+		angular_score /= angular_scale
+	score = linear_score + angular_score
+
+	window_frames = max(1, int(round(np.sqrt(score.size))) )
+	window_frames = min(window_frames, score.size)
+	left = (window_frames - 1) // 2
+	right = window_frames - 1 - left
+	padded = np.pad(score, (left, right), mode="edge")
+	smoothed = np.convolve(padded, np.ones(window_frames) / window_frames, mode="valid")
+	reference_frame = int(np.argmin(smoothed))
+	return reference_frame, {
+		"reference_score": float(smoothed[reference_frame]),
+		"window_frames": window_frames,
+	}
+
+
+def align_unified_motion_heading(
+	positions: np.ndarray,
+	quaternions_wxyz: np.ndarray,
+	robot_config_path: Path,
+	robot_mjcf_path: Path,
+	fps: float,
+) -> tuple[np.ndarray, np.ndarray, dict[str, object]]:
+	"""Rotate source world coordinates to the robot lateral axis, preserving root translation."""
+	robot_links = load_robot_links_config(robot_config_path)
+	model = mujoco.MjModel.from_xml_path(str(robot_mjcf_path))
+	data = mujoco.MjData(model)
+	mujoco.mj_forward(model, data)
+	body_names = list(REPLAY_BODY_NAMES)
+	reference_frame, selection = select_auto_reference_frame(positions, quaternions_wxyz, fps)
+	pair = next((
+		(source_left, source_right, robot_left, robot_right)
+		for source_left, source_right, robot_left_name, robot_right_name in (
+			("left_shoulder", "right_shoulder", "left_shoulder", "right_shoulder"),
+			("left_up_leg", "right_up_leg", "left_hip", "right_hip"),
+		)
+		if robot_left_name in robot_links and robot_right_name in robot_links
+		for robot_left, robot_right in ((robot_links[robot_left_name][1], robot_links[robot_right_name][1]),)
+		if source_left in body_names and source_right in body_names
+	), None)
+	if pair is None:
+		raise ValueError("Cannot infer body heading: robot config has no bilateral shoulder or hip links")
+	source_left, source_right, robot_left, robot_right = pair
+	source_lateral = positions[reference_frame, body_names.index(source_right), :2] - positions[reference_frame, body_names.index(source_left), :2]
+	left_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, robot_left)
+	right_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, robot_right)
+	if left_id < 0 or right_id < 0:
+		raise ValueError(f"Cannot infer robot heading from bodies: {robot_left}, {robot_right}")
+	target_lateral = data.xpos[right_id, :2] - data.xpos[left_id, :2]
+	if np.linalg.norm(source_lateral) < 1e-6 or np.linalg.norm(target_lateral) < 1e-6:
+		raise ValueError("Cannot infer body heading from degenerate bilateral landmarks")
+	source_lateral = source_lateral / np.linalg.norm(source_lateral)
+	target_lateral = target_lateral / np.linalg.norm(target_lateral)
+	signed_sine = source_lateral[0] * target_lateral[1] - source_lateral[1] * target_lateral[0]
+	angle = float(np.arctan2(signed_sine, np.dot(source_lateral, target_lateral)))
+	rotation = Rotation.from_rotvec(np.array([0.0, 0.0, angle], dtype=np.float64))
+	aligned_positions = rotation.apply(positions.reshape(-1, 3)).reshape(positions.shape).astype(np.float32)
+	quaternions_xyzw = quaternions_wxyz[..., [1, 2, 3, 0]]
+	aligned_quaternions = (rotation * Rotation.from_quat(quaternions_xyzw.reshape(-1, 4))).as_quat()
+	aligned_quaternions = aligned_quaternions.reshape(quaternions_wxyz.shape)[..., [3, 0, 1, 2]].astype(np.float32)
+	return aligned_positions, aligned_quaternions, {
+		"method": "automatic_bilateral_landmark_heading_alignment",
+		"reference_frame": reference_frame,
+		"window_frames": selection["window_frames"],
+		"source_landmarks": [source_left, source_right],
+		"robot_bodies": [robot_left, robot_right],
+		"source_lateral_xy": [float(value) for value in source_lateral],
+		"robot_lateral_xy": [float(value) for value in target_lateral],
+		"yaw_alignment_deg": float(np.degrees(angle)),
+	}
+
+
+def calibrate_keypoint_orientations(
+	positions: np.ndarray,
+	quaternions_wxyz: np.ndarray,
+	keypoint_names: list[str],
+	fps: float,
+	robot_config_path: Path,
+	robot_mjcf_path: Path,
+) -> tuple[np.ndarray, dict[str, object]]:
+	"""Calibrate unified-source orientations against each mapped robot zero pose."""
+	with robot_config_path.open("r", encoding="utf-8") as file:
+		config = yaml.safe_load(file) or {}
+	match_table = config.get("ik_match_table", {})
+	if not isinstance(match_table, dict):
+		raise ValueError(f"Invalid ik_match_table in {robot_config_path}")
+
+	robot_model = mujoco.MjModel.from_xml_path(str(robot_mjcf_path))
+	robot_data = mujoco.MjData(robot_model)
+	mujoco.mj_forward(robot_model, robot_data)
+	virtual_frames = config.get("virtual_frames") or {}
+	target_quaternions: dict[str, np.ndarray] = {}
+	for name in keypoint_names:
+		entry = match_table.get(name)
+		if not isinstance(entry, (list, tuple)) or len(entry) < 3 or float(entry[2]) <= 0.0:
+			continue
+		body_name = str(entry[0])
+		body_id = mujoco.mj_name2id(robot_model, mujoco.mjtObj.mjOBJ_BODY, body_name)
+		if body_id < 0:
+			spec = virtual_frames.get(body_name)
+			if not isinstance(spec, dict) or "parent" not in spec:
+				raise ValueError(f"Automatic orientation calibration cannot find target body: {body_name}")
+			parent_id = mujoco.mj_name2id(robot_model, mujoco.mjtObj.mjOBJ_BODY, str(spec["parent"]))
+			if parent_id < 0:
+				raise ValueError(f"Automatic orientation calibration cannot find virtual frame parent: {spec['parent']}")
+			target_quaternions[name] = np.asarray(robot_data.xquat[parent_id], dtype=np.float64)
+			continue
+		target_quaternions[name] = np.asarray(robot_data.xquat[body_id], dtype=np.float64)
+
+	if not target_quaternions:
+		raise ValueError("No rotation-weighted keypoints are available for automatic calibration")
+	reference_frame, selection = select_auto_reference_frame(positions, quaternions_wxyz, fps)
+	calibrated = quaternions_wxyz.copy()
+	corrections = {}
+	before_errors = []
+	after_errors = []
+	for index, name in enumerate(keypoint_names):
+		if name not in target_quaternions:
+			continue
+		source_rotation = Rotation.from_quat(quaternions_wxyz[reference_frame, index, [1, 2, 3, 0]])
+		target_rotation = Rotation.from_quat(target_quaternions[name][[1, 2, 3, 0]])
+		before_errors.append(float((source_rotation.inv() * target_rotation).magnitude()))
+		offset = source_rotation.inv() * target_rotation
+		sequence = Rotation.from_quat(quaternions_wxyz[:, index, :][:, [1, 2, 3, 0]]) * offset
+		calibrated[:, index, :] = sequence.as_quat()[:, [3, 0, 1, 2]].astype(np.float32)
+		remaining = sequence[reference_frame].inv() * target_rotation
+		after_errors.append(float(remaining.magnitude()))
+		corrections[name] = [round(float(value), 8) for value in offset.as_quat()[[3, 0, 1, 2]]]
+
+	return calibrated, {
+		"method": "automatic_low_motion_reference_to_robot_zero_pose",
+		"reference_frame": reference_frame,
+		"fps": float(fps),
+		"window_frames": selection["window_frames"],
+		"reference_score": selection["reference_score"],
+		"calibrated_keypoints": sorted(corrections),
+		"mean_orientation_error_before_rad": float(np.mean(before_errors)),
+		"mean_orientation_error_after_rad": float(np.mean(after_errors)),
+		"local_offsets_wxyz": corrections,
+	}
+
+
 def save_keypoints_pkl(
 	output_path: Path,
 	keypoint_names: list[str],
@@ -2290,6 +2694,8 @@ def save_keypoints_pkl(
 	contact_vel_window: int | None = None,
 	contact_vel_threshold: float | None = None,
 	contact_height_threshold: float | None = None,
+	auto_calibration: dict[str, object] | None = None,
+	heading_alignment: dict[str, object] | None = None,
 ) -> None:
 	output_path.parent.mkdir(parents=True, exist_ok=True)
 	payload = {
@@ -2301,6 +2707,10 @@ def save_keypoints_pkl(
 		payload["fps"] = float(fps)
 	if contact_names is not None:
 		payload["contact_names"] = list(contact_names)
+	if auto_calibration is not None:
+		payload["auto_calibration"] = auto_calibration
+	if heading_alignment is not None:
+		payload["heading_alignment"] = heading_alignment
 	# if contact_positions is not None:
 	# 	payload["contact_positions"] = contact_positions.astype(np.float32)
 	# if contact_speeds is not None:
@@ -2361,6 +2771,10 @@ def play_clip(
 	frame_ids: np.ndarray,
 	loop: bool,
 ) -> None:
+	# 交互式 viewer 依赖只在实际播放时导入，避免 robot_replay 复用本模块时拉起 glfw / torch。
+	import glfw
+	import mujoco.viewer
+
 	frame_time = 1.0 / fps
 	qpos_addresses = []
 	for body_name in body_names:
@@ -2489,6 +2903,8 @@ def main() -> None:
 		robot_mjcf_path=robot_mjcf_path,
 	)
 
+	with np.load(args.motion_file.expanduser().resolve(), allow_pickle=True) as motion_archive:
+		unified_motion = {"bone_names", "positions", "quaternions", "framerate", "up_axis"} <= set(motion_archive.files)
 	positions, quaternions, inferred_fps, gender = build_replay_buffers(
 		motion_file=args.motion_file.expanduser().resolve(),
 		smpl_model_path=args.smpl_model_path.expanduser().resolve(),
@@ -2497,6 +2913,20 @@ def main() -> None:
 		chunk_size=args.chunk_size,
 		translation_offset=np.asarray(args.translation_offset, dtype=np.float32),
 	)
+	heading_alignment = None
+	if unified_motion:
+		positions, quaternions, heading_alignment = align_unified_motion_heading(
+			positions,
+			quaternions,
+			robot_config_path,
+			robot_mjcf_path,
+			inferred_fps,
+		)
+		print(
+			"Automatic heading alignment: "
+			f"reference_frame={heading_alignment['reference_frame']} "
+			f"yaw_deg={heading_alignment['yaw_alignment_deg']:.3f}"
+		)
 	contact_links = load_yaml_body_list_config(skeleton_config_path, "contact_links")
 	contact_vel_window = load_scalar_int_config(
 		skeleton_config_path,
@@ -2527,6 +2957,7 @@ def main() -> None:
 		vel_window=contact_vel_window,
 		vel_threshold=contact_vel_threshold,
 		height_threshold=contact_height_threshold,
+		unified_source=unified_motion,
 	)
 	(
 		retarget_keypoints,
@@ -2569,6 +3000,26 @@ def main() -> None:
 		root_keypoint_idx=0,
 	)
 	keypoint_names = ["hips_mean", *list(robot_links.keys()), *extra_keypoint_names]
+	auto_calibration = None
+	if unified_motion and args.auto_calibration:
+		retarget_keypoint_quaternions, auto_calibration = calibrate_keypoint_orientations(
+			retarget_keypoints,
+			retarget_keypoint_quaternions,
+			keypoint_names,
+			inferred_fps,
+			robot_config_path,
+			robot_mjcf_path,
+		)
+		print(
+			"Automatic orientation calibration: "
+			f"reference_frame={auto_calibration['reference_frame']} "
+			f"keypoints={len(auto_calibration['calibrated_keypoints'])} "
+			f"mean_error_rad={auto_calibration['mean_orientation_error_before_rad']:.6f} "
+			"-> 0.000000",
+		)
+	elif unified_motion:
+		auto_calibration = {"enabled": False, "method": "disabled_by_cli"}
+		print("Automatic orientation calibration: disabled")
 	retarget_keypoints, contact_height_offsets = offset_keypoints_by_contact_height(
 		keypoints=retarget_keypoints,
 		keypoint_names=keypoint_names,
@@ -2580,26 +3031,33 @@ def main() -> None:
 	keypoint_output_path = Path("output_data/keypoints") / robot_config_path.stem / (
 		f"{args.motion_file.expanduser().resolve().stem}_keypoints.pkl"
 	)
+	playback_fps = float(args.fps) if args.fps > 0.0 else inferred_fps
+	if playback_fps <= 0.0:
+		raise ValueError(f"Invalid playback fps: {playback_fps}")
+	# 导出区间只裁剪关键点负载，不改变交互式 viewer 的完整轨迹。
+	# stride > 1 时导出帧率按 stride 折算，避免下游把子采样动作按源帧率播放。
+	export_indices = select_frame_slice(retarget_keypoints.shape[0], args.start_frame, args.end_frame, args.stride)
+	export_fps = playback_fps / max(1, int(args.stride or 1))
 	save_keypoints_pkl(
 		output_path=keypoint_output_path,
 		keypoint_names=keypoint_names,
-		positions=retarget_keypoints,
-		quaternions=retarget_keypoint_quaternions,
-		fps=inferred_fps,
+		positions=retarget_keypoints[export_indices],
+		quaternions=retarget_keypoint_quaternions[export_indices],
+		fps=export_fps,
 		contact_names=contact_links,
-		contact_positions=contact_positions,
-		contact_speeds=contact_speeds,
-		contact_states=contact_states,
+		contact_positions=contact_positions[export_indices],
+		contact_speeds=contact_speeds[export_indices],
+		contact_states=contact_states[export_indices],
 		contact_vel_window=contact_vel_window,
 		contact_vel_threshold=contact_vel_threshold,
 		contact_height_threshold=contact_height_threshold,
+		auto_calibration=auto_calibration,
+		heading_alignment=heading_alignment,
 	)
+	print(f"exported_frames: {len(export_indices)} / {retarget_keypoints.shape[0]}, exported_fps: {export_fps:.6g}")
 
-	fps = float(args.fps) if args.fps > 0.0 else inferred_fps
-	if fps <= 0.0:
-		raise ValueError(f"Invalid playback fps: {fps}")
-
-	frame_ids = select_frame_slice(positions.shape[0], args.start_frame, args.end_frame, args.stride)
+	fps = playback_fps
+	frame_ids = export_indices
 	if args.print_summary:
 		print_summary(args.motion_file, positions, fps, gender, frame_ids)
 		print(f"contact_names: {list(contact_links)}")

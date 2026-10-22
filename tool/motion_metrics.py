@@ -147,6 +147,79 @@ def quat_angle_deg(a_wxyz: np.ndarray, b_wxyz: np.ndarray) -> float:
     return float(np.degrees((a.inv() * b).magnitude()))
 
 
+def resolve_frame_pose(model: mujoco.MjModel, data: mujoco.MjData, frame_name: str, virtual_frames: dict) -> tuple[np.ndarray, np.ndarray] | None:
+    """解析 IK 目标帧位姿：优先真实 body，其次配置声明的 virtual_frames。"""
+    body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, frame_name)
+    if body_id >= 0:
+        return data.xpos[body_id].copy(), data.xquat[body_id].copy()
+    spec = virtual_frames.get(frame_name)
+    if not isinstance(spec, dict) or "parent" not in spec or "pos" not in spec:
+        return None
+    parent_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, str(spec["parent"]))
+    if parent_id < 0:
+        return None
+    local = np.asarray(spec["pos"], dtype=np.float64)
+    position = data.xpos[parent_id] + data.xmat[parent_id].reshape(3, 3) @ local
+    return position, data.xquat[parent_id].copy()
+
+
+def included_angle_deg(first: np.ndarray, second: np.ndarray, third: np.ndarray) -> np.ndarray:
+    """三点链在中间点处的夹角（度）；支持逐帧数组。"""
+    upper = second - first
+    forearm = third - second
+    upper_norm = np.linalg.norm(upper, axis=-1)
+    forearm_norm = np.linalg.norm(forearm, axis=-1)
+    valid = (upper_norm > 1e-8) & (forearm_norm > 1e-8)
+    cosine = np.sum(upper * forearm, axis=-1) / np.where(valid, upper_norm * forearm_norm, 1.0)
+    angles = np.degrees(np.arccos(np.clip(cosine, -1.0, 1.0)))
+    return angles[valid] if angles.ndim > 0 else angles
+
+
+def arm_reachability(model: mujoco.MjModel, keypoint_names: list[str], positions: np.ndarray, config: dict) -> dict:
+    """统计关键点肘内角与 Origo 肘关节几何可达范围的对比。"""
+    index = {name: idx for idx, name in enumerate(keypoint_names)}
+    virtual_frames = config.get("virtual_frames") or {}
+    report: dict = {}
+    for side in ("left", "right"):
+        names = (f"{side}_shoulder", f"{side}_arm", f"{side}_fore_arm")
+        if not all(name in index for name in names):
+            continue
+        first, second, third = (positions[:, index[name]] for name in names)
+        source_angles = included_angle_deg(first, second, third)
+        if source_angles.size == 0:
+            continue
+        shoulder_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, f"{side}_arm_roll_link")
+        elbow_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, f"{side}_elbow_pitch_link")
+        joint_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_JOINT, f"{side}_elbow_pitch_joint")
+        if min(shoulder_id, elbow_id, joint_id) < 0:
+            continue
+        data = mujoco.MjData(model)
+        qpos_address = int(model.jnt_qposadr[joint_id])
+        joint_range = model.jnt_range[joint_id]
+        target_angles = []
+        for joint_position in np.linspace(joint_range[0], joint_range[1], 101):
+            data.qpos[:] = model.qpos0
+            data.qpos[qpos_address] = joint_position
+            mujoco.mj_forward(model, data)
+            tip_pose = resolve_frame_pose(model, data, f"{side}_forearm_tip", virtual_frames)
+            if tip_pose is None:
+                break
+            target_angles.append(float(included_angle_deg(
+                data.xpos[shoulder_id], data.xpos[elbow_id], tip_pose[0]
+            )))
+        if not target_angles:
+            continue
+        target_max = float(max(target_angles))
+        above = int(np.count_nonzero(source_angles > target_max + 1e-3))
+        report[f"arm_reach_p50_deg::{side}"] = float(np.percentile(source_angles, 50))
+        report[f"arm_reach_p95_deg::{side}"] = float(np.percentile(source_angles, 95))
+        report[f"arm_reach_max_deg::{side}"] = float(np.max(source_angles))
+        report[f"arm_reach_target_max_deg::{side}"] = target_max
+        report[f"arm_frames_above_target::{side}"] = above
+        report[f"arm_fraction_above_target::{side}"] = float(above / source_angles.size)
+    return report
+
+
 # ---------- 逐帧统计 ----------
 
 
@@ -189,13 +262,14 @@ def evaluate(robot: str, motion: str, keypoints_path: Path | None) -> dict:
     }
 
     # IK 残差条目
+    virtual_frames = config.get("virtual_frames") or {}
     ik_entries = []
     for keypoint_name, entry in (config.get("ik_match_table") or {}).items():
         body_name, pos_weight, rot_weight = entry
         if pos_weight == 0 and rot_weight == 0:
             continue
         body_id = mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, body_name)
-        if body_id < 0:
+        if body_id < 0 and body_name not in virtual_frames:
             continue
         ik_entries.append((keypoint_name, body_name, body_id, float(pos_weight), float(rot_weight)))
 
@@ -227,14 +301,17 @@ def evaluate(robot: str, motion: str, keypoints_path: Path | None) -> dict:
                 for geom_id, geom_type, payload in geoms
             )
 
-        for keypoint_name, body_name, body_id, _pos_w, _rot_w in ik_entries:
+        for keypoint_name, body_name, _body_id, _pos_w, _rot_w in ik_entries:
             if keypoint_name not in keypoint_index:
+                continue
+            frame_pose = resolve_frame_pose(model, data, body_name, virtual_frames)
+            if frame_pose is None:
                 continue
             idx = keypoint_index[keypoint_name]
             target_pos = keypoints["positions"][frame_idx, idx]
             target_quat = keypoints["quaternions"][frame_idx, idx]
-            pos_err[keypoint_name][frame_idx] = float(np.linalg.norm(data.xpos[body_id] - target_pos))
-            rot_err[keypoint_name][frame_idx] = quat_angle_deg(target_quat, data.xquat[body_id])
+            pos_err[keypoint_name][frame_idx] = float(np.linalg.norm(frame_pose[0] - target_pos))
+            rot_err[keypoint_name][frame_idx] = quat_angle_deg(target_quat, frame_pose[1])
 
         for joint_id in outer_joint_ids:
             value = data.qpos[model.jnt_qposadr[joint_id]]
@@ -296,6 +373,14 @@ def evaluate(robot: str, motion: str, keypoints_path: Path | None) -> dict:
             report[f"contact_sole_min_m::{side}"] = float(np.min(contact_values))
             report[f"contact_sole_max_m::{side}"] = float(np.max(contact_values))
 
+    if keypoints:
+        report.update(arm_reachability(
+            model,
+            keypoints.get("keypoint_names", []),
+            np.asarray(keypoints.get("positions"), dtype=np.float64),
+            config,
+        ))
+
     return report
 
 
@@ -331,6 +416,15 @@ def print_report(reports: list[dict]) -> None:
     for key in sorted(reports[0].keys()):
         if key.startswith("contact_"):
             row("  " + key, key, "{:+.4f}" if "frames" not in key else "{:d}")
+    for key in sorted(reports[0].keys()):
+        if key.startswith("arm_reach_") and "max_deg" in key:
+            row("  " + key, key, "{:.2f}")
+    for key in sorted(reports[0].keys()):
+        if key.startswith("arm_frames_above_target::"):
+            row("  " + key, key, "{:d}")
+    for key in sorted(reports[0].keys()):
+        if key.startswith("arm_fraction_above_target::"):
+            row("  " + key, key, "{:.3f}")
 
 
 def main() -> None:

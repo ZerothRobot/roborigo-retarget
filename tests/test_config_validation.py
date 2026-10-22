@@ -1,0 +1,58 @@
+# Copyright (c) 2026-2027 zh
+"""机器人配置结构校验测试。"""
+
+from __future__ import annotations
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from origo_retarget.config import validate_robot_config
+
+
+class RobotConfigValidationTest(unittest.TestCase):
+  def _write(self, root: Path, text: str) -> Path:
+    path = root / "robot.yaml"
+    path.write_text(text, encoding="utf-8")
+    return path
+
+  def test_valid_target_config_passes(self) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+      path = self._write(Path(directory), (
+        'robot_xml_path: "asset/robot/origo/mjcf/origo.xml"\n'
+        "robot_links: {left_hip: [base_link, left_thigh_roll_link]}\n"
+        "ik_match_table: {hips_mean: [base_link, 10, 0]}\n"
+        "virtual_frames: {left_forearm_tip: {parent: left_elbow_pitch_link, pos: [0, 0, -0.167]}}\n"
+      ))
+      result = validate_robot_config(path, role="target")
+      self.assertTrue(result["ok"], result["errors"])
+
+  def test_unknown_key_and_bad_entry_fail(self) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+      path = self._write(Path(directory), (
+        'robot_xml_path: "asset/robot/origo/mjcf/origo.xml"\n'
+        "unexpected_field: 1\n"
+        "robot_links: {left_hip: [base_link]}\n"
+        "ik_match_table: {hips_mean: [base_link, 10]}\n"
+      ))
+      result = validate_robot_config(path, role="target")
+      self.assertFalse(result["ok"])
+      self.assertTrue(any("未知顶层字段" in error for error in result["errors"]))
+      self.assertTrue(any("left_hip" in error for error in result["errors"]))
+      self.assertTrue(any("hips_mean" in error for error in result["errors"]))
+
+  def test_target_contact_parameters_warn(self) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+      path = self._write(Path(directory), (
+        'robot_xml_path: "asset/robot/origo/mjcf/origo.xml"\n'
+        "robot_links: {left_hip: [base_link, left_thigh_roll_link]}\n"
+        "ik_match_table: {hips_mean: [base_link, 10, 0]}\n"
+        "contact_vel_threshold: 0.5\n"
+      ))
+      result = validate_robot_config(path, role="target")
+      self.assertTrue(result["ok"], result["errors"])
+      self.assertTrue(any("contact_vel_threshold" in warning for warning in result["warnings"]))
+
+
+if __name__ == "__main__":
+  unittest.main()

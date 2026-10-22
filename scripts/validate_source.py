@@ -25,7 +25,7 @@ def main() -> int:
   parser = argparse.ArgumentParser(description="Validate a retarget source motion.")
   parser.add_argument("--workspace", type=Path, required=True)
   parser.add_argument("--path", type=Path, required=True)
-  parser.add_argument("--source-type", choices=("robot", "smplx"), required=True)
+  parser.add_argument("--source-type", choices=("robot", "smplx", "bvh", "glb"), required=True)
   args = parser.parse_args()
   result = validate_source(args.path, args.source_type, args.workspace)
   print(json.dumps(result, ensure_ascii=False))

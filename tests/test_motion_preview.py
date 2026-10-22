@@ -4,11 +4,14 @@
 from pathlib import Path
 import json
 import math
+import pickle
 import tempfile
 import unittest
 
+import numpy as np
+
 from origo_retarget.motion import discover_sources, validate_source
-from origo_retarget.preview import build_payload
+from origo_retarget.preview import build_payload, build_source_preview_payload
 
 
 JOINTS = '''joints:
@@ -42,8 +45,46 @@ class MotionPreviewTest(unittest.TestCase):
       (dataset / "walk.csv").write_text("0,0,0,0,0,0,1,0\n", encoding="utf-8")
       (dataset / "run.npz").write_bytes(b"")
       data = discover_sources(workspace)
-      self.assertEqual(data["counts"], {"total": 2, "csv": 1, "npz": 1})
+      self.assertEqual(data["counts"], {"total": 2, "csv": 1, "npz": 1, "bvh": 0, "glb": 0})
       self.assertEqual([item["name"] for item in data["files"]], ["run.npz", "walk.csv"])
+
+
+
+  def test_unified_skeleton_npz_is_validated_as_human_motion(self) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+      workspace = self._workspace(Path(directory))
+      motion = workspace / "human_motion.npz"
+      np.savez(
+        motion,
+        bone_names=np.array(["Hips", "LeftUpLeg"]),
+        positions=np.zeros((4, 2, 3), dtype=np.float32),
+        quaternions=np.tile(np.array([0, 0, 0, 1], dtype=np.float32), (4, 2, 1)),
+        framerate=np.array(30.0),
+        up_axis=np.array("Z"),
+      )
+      result = validate_source(motion, "smplx", workspace)
+      self.assertTrue(result["ok"], result["reason"])
+      self.assertEqual(result["frame_count"], 4)
+      self.assertIn("统一骨架", result["reason"])
+
+  def test_bvh_and_animated_glb_are_validated(self) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+      root = self._workspace(Path(directory))
+      bvh = root / "walk.bvh"
+      bvh.write_text(
+        "HIERARCHY\nROOT Hips { OFFSET 0 0 0 CHANNELS 6 Xposition Yposition Zposition Zrotation Xrotation Yrotation }\n"
+        "MOTION\nFrames: 2\nFrame Time: 0.0333333\n0 0 0 0 0 0\n0 0 0 0 0 0\n",
+        encoding="utf-8",
+      )
+      glb = root / "walk.glb"
+      import struct
+      import json as json_module
+      document = json_module.dumps({"animations": [{"channels": []}], "skins": [{"joints": [0]}]}).encode()
+      document += b" " * ((4 - len(document) % 4) % 4)
+      glb.write_bytes(struct.pack("<4sII", b"glTF", 2, 20 + len(document)) + struct.pack("<II", len(document), 0x4E4F534A) + document)
+      self.assertTrue(validate_source(bvh, "bvh", root)["ok"])
+      self.assertTrue(validate_source(glb, "glb", root)["ok"])
+      self.assertEqual(validate_source(bvh, "bvh", root)["frame_count"], 2)
 
   def test_smplx_model_is_rejected_as_motion(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
@@ -67,6 +108,28 @@ class MotionPreviewTest(unittest.TestCase):
       result = validate_source(motion, "robot", workspace)
       self.assertTrue(result["ok"])
       self.assertEqual(result["frame_count"], 1)
+
+
+  def test_source_preview_pairs_human_tracks_with_static_robot_frames(self) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+      workspace = self._workspace(Path(directory))
+      keypoints = workspace / "origo-retarget/output_data/keypoints/origo/source_keypoints.pkl"
+      keypoints.parent.mkdir(parents=True, exist_ok=True)
+      positions = np.zeros((5, 3, 3), dtype=np.float32)
+      positions[:, 0, 2] = 0.4
+      positions[:, 1, 0] = -0.1
+      positions[:, 2, 0] = 0.1
+      positions[:, 2, 2] = 0.8
+      with keypoints.open("wb") as file:
+        pickle.dump({"keypoint_names": ["hips_mean", "left_arm", "right_arm"], "positions": positions, "contact_names": ["left_foot"], "contact_states": np.zeros((5, 1), dtype=bool)}, file)
+      payload = build_source_preview_payload(workspace, keypoints, max_frames=3)
+      self.assertEqual(payload["kind"], "origo_human_source_preview")
+      self.assertEqual(payload["frame_count"], 5)
+      self.assertEqual(payload["sampled_count"], 3)
+      self.assertEqual(payload["frames"][-1]["index"], 4)
+      self.assertEqual(payload["frames"][0]["joints"], [0.0, 0.0])
+      self.assertEqual(payload["source"]["contact_names"], ["left_foot"])
+      self.assertAlmostEqual(min(point[2] for point in payload["source"]["frames"][0]["positions"]), 0.02)
 
   def test_payload_reports_nan_and_limit_frames(self) -> None:
     with tempfile.TemporaryDirectory() as directory:

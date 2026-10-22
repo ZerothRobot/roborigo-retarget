@@ -1,0 +1,185 @@
+# Copyright (c) 2026-2027 zh
+"""
+内容：
+    机器人 YAML 配置的结构校验：未知字段、缺失段、类型错误与目标侧无效字段告警。
+    只做轻量结构检查，不加载 MuJoCo 模型；body / geom 是否存在由运行时负责。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+# 现有 g1 / e1_source / origo 配置的并集。新增顶层字段必须先登记在这里。
+KNOWN_ROBOT_CONFIG_KEYS = {
+    "robot_xml_path",
+    "verbose",
+    "render_debug",
+    "keypoints_path",
+    "keypoints_idx",
+    "knee_angle_offset_degrees",
+    "joints_limit_offset_degrees",
+    "robot_links",
+    "derived_bodies",
+    "virtual_frames",
+    "key_frame_config",
+    "ik_match_table",
+    "contact_links",
+    "contact_points",
+    "contact_vel_calculate_window",
+    "contact_vel_threshold",
+    "contact_height_threshold",
+    "contact_height_lpf_alpha",
+    "contact_pos_fixed_factor",
+    "ground_clearance_m",
+    "ground_clearance_contact_aware",
+    "ground_clearance_max_drop_m",
+    "arm_posture_cost",
+    "posture_cost",
+    "ik_step_size",
+    "ik_max_iter",
+    "ik_convergence_threshold",
+}
+
+# 这四个 contact_* 实际由源侧配置读取；写在目标配置里不会生效。
+TARGET_IGNORED_CONTACT_KEYS = {
+    "contact_vel_calculate_window",
+    "contact_vel_threshold",
+    "contact_height_threshold",
+    "contact_height_lpf_alpha",
+}
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _validate_body_pairs(data: dict[str, Any], section: str, errors: list[str]) -> None:
+    value = data.get(section)
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        errors.append(f"{section} 必须是映射")
+        return
+    for name, pair in value.items():
+        if not isinstance(pair, (list, tuple)) or len(pair) != 2 or not all(isinstance(item, str) for item in pair):
+            errors.append(f"{section}.{name} 必须是两个字符串组成的列表")
+
+
+def _validate_virtual_frames(data: dict[str, Any], errors: list[str]) -> None:
+    value = data.get("virtual_frames")
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        errors.append("virtual_frames 必须是映射")
+        return
+    for name, entry in value.items():
+        if not isinstance(entry, dict) or "parent" not in entry or "pos" not in entry:
+            errors.append(f"virtual_frames.{name} 必须包含 parent 与 pos")
+            continue
+        if not isinstance(entry["parent"], str):
+            errors.append(f"virtual_frames.{name}.parent 必须是字符串")
+        position = entry["pos"]
+        if not isinstance(position, (list, tuple)) or len(position) != 3 or not all(_is_number(item) for item in position):
+            errors.append(f"virtual_frames.{name}.pos 必须是 3 个数值")
+
+
+def _validate_ik_match_table(data: dict[str, Any], errors: list[str]) -> None:
+    value = data.get("ik_match_table")
+    if value is None:
+        errors.append("缺少 ik_match_table")
+        return
+    if not isinstance(value, dict):
+        errors.append("ik_match_table 必须是映射")
+        return
+    for name, entry in value.items():
+        if not isinstance(entry, (list, tuple)) or len(entry) != 3:
+            errors.append(f"ik_match_table.{name} 必须是 [frame, 位置权重, 旋转权重]")
+            continue
+        if not isinstance(entry[0], str) or not _is_number(entry[1]) or not _is_number(entry[2]):
+            errors.append(f"ik_match_table.{name} 的 frame/权重类型无效")
+
+
+def _validate_posture_cost(data: dict[str, Any], errors: list[str]) -> None:
+    value = data.get("posture_cost")
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        errors.append("posture_cost 必须是映射")
+        return
+    for name, weight in value.items():
+        if not isinstance(name, str) or not _is_number(weight) or weight < 0:
+            errors.append(f"posture_cost.{name} 必须是非负数值")
+
+
+def _validate_contact_points(data: dict[str, Any], errors: list[str]) -> None:
+    value = data.get("contact_points")
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        errors.append("contact_points 必须是映射")
+        return
+    for name, entry in value.items():
+        if isinstance(entry, str):
+            continue
+        if not isinstance(entry, dict):
+            errors.append(f"contact_points.{name} 必须是字符串或映射")
+            continue
+        if "body" in entry and not isinstance(entry["body"], str):
+            errors.append(f"contact_points.{name}.body 必须是字符串")
+        if "geom" in entry and not isinstance(entry["geom"], str):
+            errors.append(f"contact_points.{name}.geom 必须是字符串")
+        if "body" not in entry and "geom" not in entry and "local_offset" not in entry:
+            errors.append(f"contact_points.{name} 必须声明 body 或 geom")
+
+
+def validate_robot_config(path: Path, role: str = "target") -> dict[str, Any]:
+    """校验机器人配置文件，返回 ok / errors / warnings。"""
+    result: dict[str, Any] = {"ok": False, "role": role, "path": str(path), "errors": [], "warnings": []}
+    errors: list[str] = result["errors"]
+    warnings: list[str] = result["warnings"]
+    if not path.is_file():
+        errors.append(f"配置文件不存在：{path}")
+        return result
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError) as error:
+        errors.append(f"配置不是有效 YAML：{error}")
+        return result
+    if not isinstance(data, dict):
+        errors.append("配置顶层必须是映射")
+        return result
+
+    unknown = sorted(set(data) - KNOWN_ROBOT_CONFIG_KEYS)
+    if unknown:
+        errors.append("未知顶层字段：" + ", ".join(unknown))
+
+    robot_xml_path = data.get("robot_xml_path")
+    if not isinstance(robot_xml_path, str) or not robot_xml_path.strip():
+        errors.append("缺少 robot_xml_path 或类型不是字符串")
+    if "robot_links" not in data:
+        errors.append("缺少 robot_links")
+    if "contact_links" in data and not isinstance(data["contact_links"], (list, tuple)):
+        errors.append("contact_links 必须是列表")
+    _validate_body_pairs(data, "robot_links", errors)
+    _validate_body_pairs(data, "derived_bodies", errors)
+    _validate_virtual_frames(data, errors)
+    if role == "target":
+        _validate_ik_match_table(data, errors)
+    _validate_posture_cost(data, errors)
+    _validate_contact_points(data, errors)
+
+    for key in ("ik_step_size", "ik_convergence_threshold"):
+        if key in data and not _is_number(data[key]):
+            errors.append(f"{key} 必须是数值")
+    if "ik_max_iter" in data and (not isinstance(data["ik_max_iter"], int) or data["ik_max_iter"] <= 0):
+        errors.append("ik_max_iter 必须是正整数")
+
+    if role == "target":
+        for key in sorted(TARGET_IGNORED_CONTACT_KEYS & set(data)):
+            warnings.append(f"{key} 在目标配置中不生效；实际值由源侧配置读取")
+
+    result["ok"] = not errors
+    return result
