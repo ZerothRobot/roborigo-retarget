@@ -1630,6 +1630,8 @@ def build_retarget_keypoints(
 		dict[str, np.ndarray],
 		dict[str, float | np.ndarray],
 		dict[str, bool],
+		np.ndarray,
+		np.ndarray,
 	]:
 	body_slots = {name: idx for idx, name in enumerate(REPLAY_BODY_NAMES)}
 	robot_links = load_robot_links_config(robot_config_path)
@@ -1688,6 +1690,22 @@ def build_retarget_keypoints(
 			axis_map,
 			euler_offset,
 		)
+	contact_keypoint_names = ("left_hand", "right_hand")
+	contact_keypoints = np.stack(
+		[retarget_keypoints[:, body_slots[name], :] for name in contact_keypoint_names],
+		axis=1,
+	).astype(np.float32)
+	contact_keypoint_quaternions = np.stack(
+		[
+			apply_axis_map_and_local_euler_offset_wxyz(
+				retarget_quaternions[:, body_slots[name], :],
+				key_frame_axis_map.get(name, np.eye(3, dtype=np.float32)),
+				key_frame_offset_degrees.get(name, np.zeros(3, dtype=np.float32)),
+			)
+			for name in contact_keypoint_names
+		],
+		axis=1,
+	)
 
 	return (
 		ordered_keypoints,
@@ -1695,6 +1713,8 @@ def build_retarget_keypoints(
 		skeleton_link_vectors,
 		link_scales,
 		link_scale_is_static,
+		contact_keypoints,
+		contact_keypoint_quaternions,
 	)
 
 
@@ -2717,8 +2737,8 @@ def save_keypoints_pkl(
 		payload["auto_calibration"] = auto_calibration
 	if heading_alignment is not None:
 		payload["heading_alignment"] = heading_alignment
-	# if contact_positions is not None:
-	# 	payload["contact_positions"] = contact_positions.astype(np.float32)
+	if contact_positions is not None:
+		payload["contact_positions"] = contact_positions.astype(np.float32)
 	# if contact_speeds is not None:
 	# 	payload["contact_speeds"] = contact_speeds.astype(np.float32)
 	if contact_states is not None:
@@ -2971,6 +2991,8 @@ def main() -> None:
 		skeleton_link_vectors,
 		link_scales,
 		link_scale_is_static,
+		contact_keypoints,
+		contact_keypoint_quaternions,
 	) = build_retarget_keypoints(
 		skeleton_positions=positions,
 		skeleton_quaternions=quaternions,
@@ -3001,12 +3023,24 @@ def main() -> None:
 		skeleton_link_vectors=skeleton_link_vectors,
 		knee_angle_offset_degrees=knee_angle_offset_degrees,
 	)
+	root_positions_before_scale = retarget_keypoints[:, 0, :].copy()
 	retarget_keypoints = scale_keypoint_frame_displacements(
 		keypoints=retarget_keypoints,
 		displacement_scale=leg_displacement_scale,
 		root_keypoint_idx=0,
 	)
-	keypoint_names = ["hips_mean", *list(robot_links.keys()), *extra_keypoint_names]
+	contact_keypoints += (retarget_keypoints[:, 0, :] - root_positions_before_scale)[:, None, :]
+	retarget_keypoints = np.concatenate((retarget_keypoints, contact_keypoints), axis=1)
+	retarget_keypoint_quaternions = np.concatenate(
+		(retarget_keypoint_quaternions, contact_keypoint_quaternions), axis=1
+	)
+	keypoint_names = [
+		"hips_mean",
+		*list(robot_links.keys()),
+		*extra_keypoint_names,
+		"left_hand",
+		"right_hand",
+	]
 	auto_calibration = None
 	if unified_motion and args.auto_calibration:
 		retarget_keypoint_quaternions, auto_calibration = calibrate_keypoint_orientations(

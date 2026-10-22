@@ -23,6 +23,8 @@
 
     python tool/motion_metrics.py --motion Form_1_stageii --robots g1 origo
     python tool/motion_metrics.py --motion dance1_subject2_from_g1 --robots g1 origo --json out.json
+    python tool/motion_metrics.py --motion amp_fallAndGetUp1_subject1_from_g1_optimized --robots origo \
+        --keypoints output_data/keypoints/origo/amp_fallAndGetUp1_subject1_from_g1_optimized_keypoints.pkl
 """
 
 from __future__ import annotations
@@ -431,10 +433,16 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="重定向输出定量校验（脚底高度 / IK 残差 / 限位）")
     parser.add_argument("--motion", required=True, help="动作名（output_data/robot_motion/<motion>_<robot>.csv）")
     parser.add_argument("--robots", nargs="+", required=True, help="要统计的机器人列表")
+    parser.add_argument(
+        "--keypoints",
+        type=Path,
+        default=None,
+        help="关键点 pkl；缺省时按 output_data/keypoints/<robot>/<motion>_keypoints.pkl 查找",
+    )
     parser.add_argument("--json", type=Path, default=None, help="把统计结果写入 JSON")
     args = parser.parse_args()
 
-    reports = [evaluate(robot, args.motion, None) for robot in args.robots]
+    reports = [evaluate(robot, args.motion, args.keypoints) for robot in args.robots]
 
     print_report(reports)
     if args.json:

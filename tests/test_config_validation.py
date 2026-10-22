@@ -55,6 +55,22 @@ class RobotConfigValidationTest(unittest.TestCase):
       self.assertTrue(result["ok"], result["errors"])
       self.assertTrue(any("contact_vel_threshold" in warning for warning in result["warnings"]))
 
+  def test_contact_frames_and_collision_constraints_validate(self) -> None:
+    with tempfile.TemporaryDirectory() as directory:
+      path = self._write(Path(directory), (
+        'robot_xml_path: "asset/robot/origo/mjcf/origo.xml"\n'
+        "robot_links: {left_hip: [base_link, left_thigh_roll_link]}\n"
+        "ik_match_table: {hips_mean: [base_link, 10, 0]}\n"
+        "contact_frame_targets: {left_hand: {frame: left_forearm_tip, frame_type: site, source_keypoint: left_hand, position_cost: 80}}\n"
+        "ik_max_joint_step_degrees: {knee_joint: 8}\n"
+        "ik_max_root_step: {joint: root, translation_m: 0.06, rotation_deg: 10}\n"
+        "ik_temporal_posture_cost: 0.5\n"
+        "collision_avoidance: {enabled: true, ground_margin_m: 0, self_margin_m: 0, activation_distance_m: 0.05, gain: 0.85}\n"
+        "ground_clearance_postprocess: false\n"
+      ))
+      result = validate_robot_config(path, role="target")
+      self.assertTrue(result["ok"], result["errors"])
+
 
 if __name__ == "__main__":
   unittest.main()

@@ -35,6 +35,8 @@ import os
 import glfw
 from tqdm import tqdm
 from scipy.spatial.transform import Rotation as Rot
+from origo_retarget.collision import build_collision_avoidance_limits
+from origo_retarget.temporal import FrameFreeJointStepLimit, FrameJointStepLimit
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -113,9 +115,15 @@ class RobotRetarget:
         contact_body_names: list | tuple | dict | None = None,
         contact_position_cost: float = 10.0,
         contact_points: dict | None = None,
+        contact_frame_targets: dict | None = None,
+        collision_avoidance: dict | None = None,
+        ik_max_joint_step_degrees: dict | None = None,
+        ik_max_root_step: dict | None = None,
+        ik_temporal_posture_cost: float = 0.0,
         ground_clearance_m: float | None = None,
         ground_clearance_contact_aware: bool = False,
         ground_clearance_max_drop_m: float | None = 0.05,
+        ground_clearance_postprocess: bool = True,
         arm_posture_cost: float = 0.0,
         posture_cost: dict | None = None,
         virtual_frames: dict | None = None,
@@ -127,7 +135,11 @@ class RobotRetarget:
         self.keypoint_path = keypoint_path
         self.ik_match_table = ik_match_table
         self.virtual_frames = self._normalize_virtual_frames(virtual_frames)
-        self.model = self._load_model_with_ground(self.xml_file)
+        self.collision_avoidance = dict(collision_avoidance or {})
+        self.model = self._load_model_with_ground(
+            self.xml_file,
+            ground_geom_name=str(self.collision_avoidance.get("ground_geom", "ground")),
+        )
         self.data = mujoco.MjData(self.model)
         self.max_iter = int(ik_max_iter)
         self.ik_step_size = None if ik_step_size is None else float(ik_step_size)
@@ -137,13 +149,19 @@ class RobotRetarget:
         self.joints_limit_offset_degrees = joints_limit_offset_degrees or {}
         self.contact_body_names = self._normalize_contact_body_names(contact_body_names)
         self.contact_points = contact_points or {}
+        self.contact_frame_targets = contact_frame_targets or {}
+        self.ik_max_joint_step_degrees = ik_max_joint_step_degrees or {}
+        self.ik_max_root_step = dict(ik_max_root_step or {})
+        self.ik_temporal_posture_cost = float(ik_temporal_posture_cost)
         self.contact_position_cost = float(contact_position_cost)
         self.ground_clearance_m = None if ground_clearance_m is None else float(ground_clearance_m)
         self.ground_clearance_contact_aware = bool(ground_clearance_contact_aware)
         self.ground_clearance_max_drop_m = None if ground_clearance_max_drop_m is None else float(ground_clearance_max_drop_m)
+        self.ground_clearance_postprocess = bool(ground_clearance_postprocess)
         self.arm_posture_cost = float(arm_posture_cost)
         self.posture_cost = dict(posture_cost or {})
         self.arm_posture_task = None
+        self.temporal_posture_task = None
         self.verbose = verbose
         self.solver = solver
         self.human_body_to_task = {}
@@ -153,6 +171,7 @@ class RobotRetarget:
         self.keypoint_name_to_idx = {}
         self.body_name_to_source_keypoint = {}
         self.body_name_to_contact_task = {}
+        self.robot_frame_types = {}
         self.contact_targets = []
         self.current_contact_points = []
 
@@ -160,6 +179,7 @@ class RobotRetarget:
 
         self.setup_retarget_configuration()
         self.load_keypoints()
+        self._initialize_root_from_first_keypoint()
         self.setup_contact_targets()
 
     def _normalize_contact_body_names(self, contact_body_names):
@@ -195,11 +215,10 @@ class RobotRetarget:
             normalized[str(name).strip()] = (str(entry["parent"]).strip(), position)
         return normalized
 
-    def _load_model_with_ground(self, xml_file: str) -> mujoco.MjModel:
+    def _load_model_with_ground(self, xml_file: str, ground_geom_name: str = "ground") -> mujoco.MjModel:
         """Load the robot XML and add a MuJoCo default-style ground (checker plane + skybox).
 
-        The ground geom has collision disabled (contype/conaffinity=0) and serves only as a
-        visual reference; it does not affect mink IK's pure kinematic solving.
+        The ground geom is enabled for Mink distance constraints only when configured.
         """
         spec = mujoco.MjSpec.from_file(xml_file)
 
@@ -252,16 +271,16 @@ class RobotRetarget:
             specular=[0.1, 0.1, 0.1],
         )
 
-        # Add the (infinite) ground plane, collision disabled, for visualization only
+        # 添加地面平面；仅在启用距离约束时参与碰撞求解。
         ground = spec.worldbody.add_geom(
-            name="ground",
+            name=ground_geom_name,
             type=mujoco.mjtGeom.mjGEOM_PLANE,
             size=[0, 0, 0.05],
             material="groundplane",
             pos=[0, 0, 0],
         )
-        ground.contype = 0
-        ground.conaffinity = 0
+        ground.contype = 1 if self.collision_avoidance.get("enabled", False) and self.collision_avoidance.get("ground_enabled", True) else 0
+        ground.conaffinity = ground.contype
 
         # 配置声明的虚拟参考点：不进入机器人资产，只在运行期作为 site 挂到父 body 上。
         for frame_name, (parent_name, local_position) in self.virtual_frames.items():
@@ -304,9 +323,29 @@ class RobotRetarget:
 
         # Apply offsets to the configured joint limits: raise the lower bound
         self._apply_joints_limit_offset()
+        if self.ik_max_joint_step_degrees:
+            self._clamp_initial_configuration_to_joint_limits()
         self.ik_limits = [mink.ConfigurationLimit(self.model)]
-        # VELOCITY_LIMITS = {k: 3*np.pi for k in self.robot_motor_names.keys()}
-        # self.ik_limits.append(mink.VelocityLimit(self.model, VELOCITY_LIMITS)) 
+        self.frame_joint_step_limit = FrameJointStepLimit.from_name_patterns(
+            self.model, self.ik_max_joint_step_degrees
+        )
+        if self.frame_joint_step_limit is not None:
+            self.ik_limits.append(self.frame_joint_step_limit)
+        self.frame_root_step_limit = FrameFreeJointStepLimit.from_config(
+            self.model, self.ik_max_root_step
+        )
+        if self.frame_root_step_limit is not None:
+            self.ik_limits.append(self.frame_root_step_limit)
+        self.collision_limits = build_collision_avoidance_limits(
+            self.model, self.collision_avoidance
+        )
+        self.ik_limits.extend(limit for _, limit in self.collision_limits)
+        if self.verbose and self.collision_limits:
+            summary = [
+                f"{name}={len(getattr(limit, 'geom_id_pairs', getattr(limit, 'robot_geom_ids', ())))} pairs"
+                for name, limit in self.collision_limits
+            ]
+            print(f"[collision avoidance] enabled: {', '.join(summary)}")
 
         posture_weights = dict(self.posture_cost)
         if not posture_weights and self.arm_posture_cost > 0.0:
@@ -322,6 +361,24 @@ class RobotRetarget:
                         posture_cost[dof_address] = max(posture_cost[dof_address], float(weight))
             if np.any(posture_cost > 0.0):
                 self.arm_posture_task = mink.PostureTask(self.model, cost=posture_cost, lm_damping=1.0)
+
+        if self.ik_temporal_posture_cost > 0.0:
+            temporal_cost = np.zeros(self.model.nv, dtype=np.float64)
+            dof_width = {
+                int(mujoco.mjtJoint.mjJNT_HINGE): 1,
+                int(mujoco.mjtJoint.mjJNT_SLIDE): 1,
+                int(mujoco.mjtJoint.mjJNT_BALL): 3,
+            }
+            for joint_id in range(self.model.njnt):
+                joint_type = int(self.model.jnt_type[joint_id])
+                width = dof_width.get(joint_type, 0)
+                if width:
+                    dof_address = int(self.model.jnt_dofadr[joint_id])
+                    temporal_cost[dof_address : dof_address + width] = self.ik_temporal_posture_cost
+            if np.any(temporal_cost > 0.0):
+                self.temporal_posture_task = mink.PostureTask(
+                    self.model, cost=temporal_cost, lm_damping=1.0
+                )
 
         for keypoint_name, entry in self.ik_match_table.items():
             robot_frame, pos_weight, rot_weight = entry
@@ -340,18 +397,67 @@ class RobotRetarget:
 
                 self.tasks.append(task)
                 self.robot_frame_names.append(robot_frame)
+                self.robot_frame_types[robot_frame] = frame_type
                 self.task_errors[task] = []
 
         if self.arm_posture_task is not None:
             self.tasks.append(self.arm_posture_task)
+        if self.temporal_posture_task is not None:
+            self.tasks.append(self.temporal_posture_task)
 
-    def _build_contact_name_to_body(self) -> dict:
-        """解析「源接触名 -> 目标 body」。
+    def _clamp_initial_configuration_to_joint_limits(self) -> None:
+        """Keep the first frame reference inside the configured scalar joint limits."""
+        qpos = self.configuration.data.qpos.copy()
+        changed = []
+        scalar_types = {
+            int(mujoco.mjtJoint.mjJNT_HINGE),
+            int(mujoco.mjtJoint.mjJNT_SLIDE),
+        }
+        for joint_id in range(self.model.njnt):
+            if not self.model.jnt_limited[joint_id] or int(self.model.jnt_type[joint_id]) not in scalar_types:
+                continue
+            qpos_address = int(self.model.jnt_qposadr[joint_id])
+            lower, upper = self.model.jnt_range[joint_id]
+            clamped = float(np.clip(qpos[qpos_address], lower, upper))
+            if clamped != qpos[qpos_address]:
+                joint_name = mujoco.mj_id2name(self.model, mujoco.mjtObj.mjOBJ_JOINT, joint_id)
+                changed.append((joint_name, float(qpos[qpos_address]), clamped))
+                qpos[qpos_address] = clamped
+        if changed:
+            self.configuration.update(qpos)
+            if self.verbose:
+                for joint_name, previous, current in changed:
+                    print(
+                        f"[initial joint position] {joint_name} "
+                        f"{previous:.4f} -> {current:.4f} rad"
+                    )
 
-        优先使用配置里的 ``contact_points``（接触名 -> 接触点；接触点可以直接给出
-        body，也可以用 MJCF 里的球体 geom 表示，此时 body 由 geom 反查）；未声明时
-        回落到上游的「contact_links 与 contact_names 等长、按顺序逐一配对」。
-        """
+    def _initialize_root_from_first_keypoint(self) -> None:
+        """用首帧 hips_mean 初始化根节点，避免第 0 帧从模型零位大幅追赶。"""
+        if not self.ik_max_root_step or "hips_mean" not in self.keypoint_name_to_idx:
+            return
+        free_joint_id = next(
+            (joint_id for joint_id in range(self.model.njnt)
+             if int(self.model.jnt_type[joint_id]) == int(mujoco.mjtJoint.mjJNT_FREE)),
+            -1,
+        )
+        if free_joint_id < 0:
+            return
+        qpos_address = int(self.model.jnt_qposadr[free_joint_id])
+        keypoint_index = self.keypoint_name_to_idx["hips_mean"]
+        qpos = self.configuration.data.qpos.copy()
+        qpos[qpos_address : qpos_address + 3] = self.keypoints_pos[0, keypoint_index]
+        qpos[qpos_address + 3 : qpos_address + 7] = self.keypoints_quat[0, keypoint_index]
+        self.configuration.update(qpos)
+        if self.verbose:
+            print(
+                "[initial root pose] "
+                f"pos={np.round(qpos[qpos_address:qpos_address + 3], 4).tolist()} "
+                f"quat_wxyz={np.round(qpos[qpos_address + 3:qpos_address + 7], 4).tolist()}"
+            )
+
+    def _build_contact_name_to_frame(self) -> dict:
+        """解析源接触名到目标 frame 名称及类型。"""
         mapping = {}
         if self.contact_points:
             for contact_name, spec in self.contact_points.items():
@@ -360,12 +466,22 @@ class RobotRetarget:
                     if self.verbose:
                         print(f"[contact target] cannot resolve a target body for {contact_name}")
                     continue
-                mapping[str(contact_name)] = body_name
-            return mapping
-
-        if self.contact_body_names and len(self.contact_body_names) == len(self.contact_names):
+                mapping[str(contact_name)] = (body_name, "body")
+        elif self.contact_body_names and len(self.contact_body_names) == len(self.contact_names):
             for body_name, contact_name in zip(self.contact_body_names, self.contact_names):
-                mapping[str(contact_name)] = str(body_name)
+                mapping[str(contact_name)] = (str(body_name), "body")
+
+        for contact_name, spec in self.contact_frame_targets.items():
+            if not isinstance(spec, dict):
+                raise ValueError(f"contact_frame_targets.{contact_name} must be a mapping")
+            frame_name = str(spec.get("frame", "")).strip()
+            frame_type = str(spec.get("frame_type", "")).strip()
+            source_keypoint = str(spec.get("source_keypoint", "")).strip()
+            if not frame_name or frame_type not in {"body", "site"} or not source_keypoint:
+                raise ValueError(
+                    f"contact_frame_targets.{contact_name} requires frame, body/site frame_type, and source_keypoint"
+                )
+            mapping[str(contact_name)] = (frame_name, frame_type)
         return mapping
 
     def _resolve_contact_point_body(self, spec) -> str | None:
@@ -391,46 +507,68 @@ class RobotRetarget:
         if not self.contact_state_name_to_idx:
             return
 
-        name_to_body = self._build_contact_name_to_body()
-        if not name_to_body:
+        name_to_frame = self._build_contact_name_to_frame()
+        if not name_to_frame:
             if self.verbose:
                 print(
-                    "[contact target] skip: robot contact_links count "
-                    f"{len(self.contact_body_names)} != keypoint contact_names count "
-                    f"{len(self.contact_names)}, and no contact_points mapping is declared"
+                    "[contact target] skip: no target frame mapping matches the source contacts"
                 )
             return
 
-        # 按目标 body 分组：多个源接触名可以指向同一个 body（Origo 的足跟 / 足尖都
-        # 挂在踝体上），每个 body 只建一个 FrameTask，接触状态取各接触名的逻辑或。
-        grouped_state_indices: dict[str, list[int]] = {}
-        ordered_body_names: list[str] = []
+        grouped_state_indices: dict[tuple[str, str], list[int]] = {}
+        ordered_frames: list[tuple[str, str]] = []
         for contact_name, contact_state_idx in self.contact_state_name_to_idx.items():
-            body_name = name_to_body.get(str(contact_name))
-            if body_name is None:
+            frame = name_to_frame.get(str(contact_name))
+            if frame is None:
                 continue
-            if body_name not in grouped_state_indices:
-                grouped_state_indices[body_name] = []
-                ordered_body_names.append(body_name)
-            grouped_state_indices[body_name].append(int(contact_state_idx))
+            if frame not in grouped_state_indices:
+                grouped_state_indices[frame] = []
+                ordered_frames.append(frame)
+            grouped_state_indices[frame].append(int(contact_state_idx))
 
-        for body_name in ordered_body_names:
-            source_keypoint_name = self._resolve_body_source_keypoint(body_name)
+        for frame_name, frame_type in ordered_frames:
+            frame_key = (frame_name, frame_type)
+            contact_names = [
+                name
+                for name, idx in self.contact_state_name_to_idx.items()
+                if idx in grouped_state_indices[frame_key]
+            ]
+            frame_spec = next(
+                (
+                    self.contact_frame_targets[name]
+                    for name in contact_names
+                    if name in self.contact_frame_targets
+                ),
+                None,
+            )
+            body_name = frame_name if frame_type == "body" else None
+            source_keypoint_name = (
+                str(frame_spec["source_keypoint"])
+                if frame_spec is not None
+                else self._resolve_body_source_keypoint(str(body_name))
+            )
             if source_keypoint_name is None:
                 if self.verbose:
-                    print(f"[contact target] could not find a source keypoint for {body_name}")
+                    print(f"[contact target] could not find a source keypoint for {frame_name}")
                 continue
+            if source_keypoint_name not in self.keypoint_name_to_idx:
+                raise ValueError(
+                    f"Missing contact source keypoint {source_keypoint_name} for frame {frame_name}"
+                )
 
-            task = self._ensure_contact_task(body_name)
-            state_indices = grouped_state_indices[body_name]
+            state_indices = grouped_state_indices[frame_key]
+            position_cost = float(
+                frame_spec.get("position_cost", self.contact_position_cost)
+                if frame_spec is not None
+                else self.contact_position_cost
+            )
+            task = self._ensure_contact_task(frame_name, frame_type, position_cost)
             self.contact_targets.append(
                 {
+                    "frame_name": frame_name,
+                    "frame_type": frame_type,
                     "body_name": body_name,
-                    "contact_names": [
-                        name
-                        for name, idx in self.contact_state_name_to_idx.items()
-                        if idx in state_indices
-                    ],
+                    "contact_names": contact_names,
                     "contact_state_indices": state_indices,
                     "source_keypoint_name": source_keypoint_name,
                     "mean_positions": self._build_contact_mean_positions(
@@ -443,7 +581,7 @@ class RobotRetarget:
 
         if self.verbose and self.contact_targets:
             summary = [
-                f"{'/'.join(item['contact_names'])}->{item['body_name']} "
+                f"{'/'.join(item['contact_names'])}->{item['frame_name']}[{item['frame_type']}] "
                 f"(src={item['source_keypoint_name']})"
                 for item in self.contact_targets
             ]
@@ -454,21 +592,23 @@ class RobotRetarget:
             return body_name
         return self.body_name_to_source_keypoint.get(body_name)
 
-    def _ensure_contact_task(self, body_name):
-        existing_task = self.body_name_to_contact_task.get(body_name)
+    def _ensure_contact_task(self, frame_name, frame_type, position_cost):
+        frame_key = (frame_type, frame_name)
+        existing_task = self.body_name_to_contact_task.get(frame_key)
         if existing_task is not None:
             return existing_task
 
         task = mink.FrameTask(
-            frame_name=body_name,
-            frame_type="body",
-            position_cost=self.contact_position_cost,
+            frame_name=frame_name,
+            frame_type=frame_type,
+            position_cost=position_cost,
             orientation_cost=0.0,
             lm_damping=1,
         )
-        self.body_name_to_contact_task[body_name] = task
+        self.body_name_to_contact_task[frame_key] = task
         self.tasks.append(task)
-        self.robot_frame_names.append(body_name)
+        self.robot_frame_names.append(frame_name)
+        self.robot_frame_types[frame_name] = frame_type
         self.task_errors[task] = []
         return task
 
@@ -478,11 +618,20 @@ class RobotRetarget:
         target_quat = self.keypoints_quat[frame_idx, keypoint_idx]
         return target_pos, target_quat
 
-    def _get_body_pose(self, body_name):
-        body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, body_name)
-        if body_id < 0:
-            raise ValueError(f"Body not found: {body_name}")
-        return self.configuration.data.xpos[body_id], self.configuration.data.xquat[body_id]
+    def _get_frame_pose(self, frame_name, frame_type):
+        if frame_type == "body":
+            frame_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, frame_name)
+            if frame_id < 0:
+                raise ValueError(f"Body not found: {frame_name}")
+            return self.configuration.data.xpos[frame_id], self.configuration.data.xquat[frame_id]
+        if frame_type == "site":
+            frame_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_SITE, frame_name)
+            if frame_id < 0:
+                raise ValueError(f"Site not found: {frame_name}")
+            quaternion = np.empty(4, dtype=np.float64)
+            mujoco.mju_mat2Quat(quaternion, self.configuration.data.site_xmat[frame_id])
+            return self.configuration.data.site_xpos[frame_id], quaternion
+        raise ValueError(f"Unsupported contact frame type: {frame_type}")
 
     def _build_contact_mean_positions(self, contact_state_indices, source_keypoint_name):
         mean_positions = np.zeros((self.num_frames, 3), dtype=np.float64)
@@ -602,7 +751,9 @@ class RobotRetarget:
             if is_active:
                 _, target_quat = self._get_target_pose(frame_idx, source_keypoint_name)
             else:
-                target_pos, target_quat = self._get_body_pose(contact_target["body_name"])
+                target_pos, target_quat = self._get_frame_pose(
+                    contact_target["frame_name"], contact_target["frame_type"]
+                )
             contact_target["task"].set_target(
                 mink.SE3.from_rotation_and_translation(mink.SO3(target_quat), target_pos)
             )
@@ -739,15 +890,14 @@ class RobotRetarget:
                         break
 
         # 2) Current position and orientation of the corresponding robot bodies
-        data = self.configuration.data
         for robot_frame in self.robot_frame_names:
-            body_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_BODY, robot_frame)
-            if body_id < 0:
+            frame_type = self.robot_frame_types.get(robot_frame, "body")
+            try:
+                frame_pos, frame_quat = self._get_frame_pose(robot_frame, frame_type)
+            except ValueError:
                 continue
-            body_pos = data.xpos[body_id]
-            body_quat = data.xquat[body_id]  # wxyz
             if not self._draw_pose(
-                scene, body_pos, body_quat, robot_rgba,
+                scene, frame_pos, frame_quat, robot_rgba,
                 axis_alpha=0.5,
                 point_radius=point_radius, axis_radius=axis_radius, axis_length=axis_length,
             ):
@@ -767,6 +917,8 @@ class RobotRetarget:
         global _PAUSED
         viewer = None
         _PAUSED = False
+        self.ik_elapsed_seconds = 0.0
+        retarget_start = time.perf_counter()
 
         if self.render_debug:
             viewer = mujoco.viewer.launch_passive(
@@ -777,10 +929,18 @@ class RobotRetarget:
         try:
             for frame_idx in tqdm(range(self.num_frames), desc="Retargeting", unit="frame"):
                 start_time = time.time()
+                frame_reference = self.configuration.q.copy()
+                if self.frame_joint_step_limit is not None:
+                    self.frame_joint_step_limit.set_reference(frame_reference)
+                if self.frame_root_step_limit is not None:
+                    self.frame_root_step_limit.set_reference(frame_reference)
                 if self.arm_posture_task is not None:
-                    self.arm_posture_task.set_target(self.configuration.q.copy())
+                    self.arm_posture_task.set_target(frame_reference)
+                if self.temporal_posture_task is not None:
+                    self.temporal_posture_task.set_target(frame_reference)
                 self.update_targets(frame_idx)
 
+                ik_start = time.perf_counter()
                 curr_error = self.error()
                 dt = self.ik_step_size if self.ik_step_size is not None else self.configuration.model.opt.timestep
 
@@ -799,6 +959,7 @@ class RobotRetarget:
                     self.configuration.integrate_inplace(vel, dt)
                     next_error = self.error()
                     num_iter += 1
+                self.ik_elapsed_seconds += time.perf_counter() - ik_start
                 curr_pos = self.configuration.data.qpos.copy()
                 self.result_pos.append(curr_pos)
 
@@ -822,6 +983,19 @@ class RobotRetarget:
         finally:
             if viewer is not None:
                 viewer.close()
+            if self.verbose:
+                elapsed = time.perf_counter() - retarget_start
+                completed_frames = len(self.result_pos)
+                mean_ik_ms = (
+                    1000.0 * self.ik_elapsed_seconds / completed_frames
+                    if completed_frames
+                    else 0.0
+                )
+                print(
+                    "[retarget timing] "
+                    f"frames={completed_frames} wall={elapsed:.3f} s "
+                    f"ik={self.ik_elapsed_seconds:.3f} s mean_ik={mean_ik_ms:.3f} ms/frame"
+                )
     
     def _foot_geometry_entries_by_side(self):
         """按 left / right 分组收集足端可视 geom，用于落地校正。"""
@@ -897,7 +1071,7 @@ class RobotRetarget:
         足底最低点对齐到 ``ground_clearance_m``（可上可下，下压量受
         ``ground_clearance_max_drop_m`` 限制）；非接触帧仍只向上抬，避免穿地。
         """
-        if self.ground_clearance_m is None:
+        if not self.ground_clearance_postprocess or self.ground_clearance_m is None:
             return result
         by_side = self._foot_geometry_entries_by_side()
         if not by_side["left"] and not by_side["right"]:
@@ -909,6 +1083,10 @@ class RobotRetarget:
         contact_aware = bool(self.ground_clearance_contact_aware) and bool(self.contact_targets)
         side_active = {"left": np.zeros(num_frames, dtype=bool), "right": np.zeros(num_frames, dtype=bool)}
         for target in self.contact_targets:
+            if not set(target.get("contact_names", [])) & {
+                "left_foot_end", "left_toe", "right_foot_end", "right_toe"
+            }:
+                continue
             body_name = str(target.get("body_name", ""))
             side = "left" if "left" in body_name else "right" if "right" in body_name else None
             if side is None:
@@ -1024,6 +1202,11 @@ if  __name__ == "__main__":
             for field_name in RobotRetarget.LEGACY_CONTACT_CONFIG_TO_NAMES
         }
     contact_points = config.get("contact_points")
+    contact_frame_targets = config.get("contact_frame_targets")
+    collision_avoidance = config.get("collision_avoidance") or {}
+    ik_max_joint_step_degrees = config.get("ik_max_joint_step_degrees") or {}
+    ik_max_root_step = config.get("ik_max_root_step") or {}
+    ik_temporal_posture_cost = float(config.get("ik_temporal_posture_cost", 0.0))
     ground_clearance_m = config.get("ground_clearance_m")
     contact_position_cost = config.get("contact_pos_fixed_factor", 10.0)
     posture_cost = dict(config.get("posture_cost") or {})
@@ -1042,6 +1225,8 @@ if  __name__ == "__main__":
             f"max_iter={ik_max_iter} convergence_threshold={ik_convergence_threshold} "
             f"posture_profile={args.posture_profile} "
             f"posture_groups={list((posture_cost or {}).keys())} "
+            f"joint_step_limits={ik_max_joint_step_degrees} "
+            f"root_step_limit={ik_max_root_step} "
             f"virtual_frames={list((virtual_frames or {}).keys())}"
         )
     
@@ -1056,9 +1241,15 @@ if  __name__ == "__main__":
         contact_body_names=contact_body_names,
         contact_position_cost=contact_position_cost,
         contact_points=contact_points,
+        contact_frame_targets=contact_frame_targets,
+        collision_avoidance=collision_avoidance,
+        ik_max_joint_step_degrees=ik_max_joint_step_degrees,
+        ik_max_root_step=ik_max_root_step,
+        ik_temporal_posture_cost=ik_temporal_posture_cost,
         ground_clearance_m=ground_clearance_m,
         ground_clearance_contact_aware=bool(config.get("ground_clearance_contact_aware", False)),
         ground_clearance_max_drop_m=config.get("ground_clearance_max_drop_m", 0.05),
+        ground_clearance_postprocess=bool(config.get("ground_clearance_postprocess", True)),
         arm_posture_cost=float(config.get("arm_posture_cost", 0.0)),
         posture_cost=posture_cost,
         virtual_frames=virtual_frames,

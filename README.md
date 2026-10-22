@@ -229,7 +229,10 @@ python tool/motion_metrics.py --motion Form_1_stageii --robots g1 origo --json o
 
 ### 6）足底落地校正
 
-`config/robot/origo.yaml` 的 `ground_clearance_m: 0.0` 在 IK 完成后执行落地校正：
+`config/robot/origo.yaml` 的 `ground_clearance_m` 在 IK 完成后执行落地校正。Origo 配置
+`collision_avoidance.enabled: true` 时，地面约束已进入 IK 求解，因此同时设置
+`ground_clearance_postprocess: false`，避免只抬 / 降根节点破坏前臂支撑或重新造成身体穿透。
+未启用全身约束的目标机器人仍可使用该后处理：
 
 - 逐帧用 MuJoCo 计算左右足端视觉网格最低点；
 - `ground_clearance_contact_aware: true` 时，若该帧至少一只脚被判为接触，则把接触脚
@@ -247,6 +250,54 @@ python tool/motion_metrics.py --motion Form_1_stageii --robots g1 origo --json o
 局部偏移）。Cranberry GLB 的最大抬根由 10.92 cm 降到 2.49 cm，BVH 平均抬根由 2.84 cm
 降到 2.04 cm；BVH 剩余的最大 10.89 cm 来自足部俯仰时视觉网格角点低于地面，属于逐脚
 踝高约束的剩余项，不能再靠抬根解决。
+
+### 7）全身约束、手部支撑与连续性窗口
+
+Origo 配置新增以下字段。G1 等未声明这些字段的目标保持原有行为。
+
+| 字段 | 作用 |
+|---|---|
+| `contact_frame_targets` | 源接触名 -> 目标 frame（`frame_type: body` 或 `site`）、源关键点、位置代价。Origo 把 `left_hand`／`right_hand` 映射到 `left_forearm_tip`／`right_forearm_tip` 虚拟 site。 |
+| `ik_max_joint_step_degrees` | 按关节名子串配置逐帧最大角度变化；`joint` 为默认值，`knee_joint`、`thigh_yaw_joint` 单独收紧。 |
+| `ik_max_root_step` | 自由关节（根节点）的逐帧平移上限（`translation_m`）与旋转上限（`rotation_deg`）；旋转边界沿当前旋转轴施加。 |
+| `ik_temporal_posture_cost` | 以本帧起始配置为目标的正则权重，抑制求解过程中的漂移。 |
+| `collision_avoidance` | 地面与自碰撞距离约束；`ground_enabled`、`self_collision_enabled`、`activation_distance_m`、`ground_margin_m`、`self_margin_m`、`gain`、`recovery_gain`。 |
+| `ground_clearance_postprocess` | 关闭仅调整根节点 z 的足底后处理，改由 IK 内地面约束处理全身穿透。 |
+
+接触任务在连续接触区间内使用源关键点均值作为固定目标；离开接触时把目标设为目标 frame
+的当前位姿，避免残留约束。`robot_replay.py` 与 `smpl_replay.py` 现在会在统一关键点末尾
+追加独立的 `left_hand`／`right_hand` 端点，不再把源手部接触映射到肘部关键点；关键点
+pkl 的帧数、帧率与 CSV 保持一致。
+
+地面约束同时检查碰撞代理和可视网格，避免碰撞盒短于外壳造成漏检；自碰撞只使用低数量
+碰撞代理，并过滤同体、焊接体、直接父子连杆与不参与接触的几何体。两类约束都在每个 IK
+子迭代内生效，`recovery_gain` 只作用于已发生穿透的几何对。
+
+### 8）跌倒自起质量统计
+
+`tool/recovery_quality_metrics.py` 对基线／优化轨迹统计可视网格对地穿透、碰撞代理自碰撞、
+膝与大腿 yaw 的帧间变化、1161／1706 邻域、手部支撑漂移与逐区间高度：
+
+```bash
+python tool/recovery_quality_metrics.py \
+  --baseline output_data/robot_motion/amp_fallAndGetUp1_subject1_from_g1_origo.csv \
+  --optimized output_data/robot_motion/amp_fallAndGetUp1_subject1_from_g1_optimized_origo.csv \
+  --keypoints output_data/keypoints/origo/amp_fallAndGetUp1_subject1_from_g1_optimized_keypoints.pkl \
+  --output output_data/runs/amp_fall_getup/recovery_quality_metrics.json
+```
+
+`tool/motion_metrics.py` 新增 `--keypoints`，用于运动名与关键点文件名不一致的场景；缺省时
+仍按 `output_data/keypoints/<robot>/<motion>_keypoints.pkl` 查找：
+
+```bash
+python tool/motion_metrics.py \
+  --motion amp_fallAndGetUp1_subject1_from_g1_optimized --robots origo \
+  --keypoints output_data/keypoints/origo/amp_fallAndGetUp1_subject1_from_g1_optimized_keypoints.pkl \
+  --json output_data/runs/amp_fall_getup/optimized_metrics.json
+```
+
+本次 AMP 跌倒自起的最终配置、复现命令、指标与剩余限制见
+[`output_data/runs/amp_fall_getup/REPORT.md`](output_data/runs/amp_fall_getup/REPORT.md)。
 
 ---
 
@@ -469,6 +520,16 @@ python scripts/check_regression.py --report output_data/runs/bvh/report.json \
       13.76° / 9.31° → 77.99° / 91.00°，故默认保持开启
 - [x] **测试样本许可登记**：`THIRD_PARTY_NOTICES.md` 与 fixture README 增加来源、许可证、
       是否可再分发；Cranberry GLB 动作资产许可未确认，标记为仅限内部测试
+- [x] **AMP 跌倒自起全身约束与手部支撑**（2575 帧 / 50 Hz）：新增逐帧关节与根节点窗口、
+      `contact_frame_targets` 手部支撑映射、IK 内地面与自碰撞距离约束、独立手部关键点。
+      最终配置（手部位置权重 80、`recovery_gain: 0.5`、根旋转上限 10°）相对原始基线（旧关键点）：
+      1161／1706 帧左膝跳变 53.1°／54.0° → 0°；根节点单帧旋转 73.3° → 10.2°；
+      可视网格最深穿透 16.75 cm → **0.67 cm**（同关键点、无新约束的基线为 13.90 cm），
+      超 5 cm 的帧 409 → 0；自碰撞代理最大重叠 4.26 cm → **0.15 cm**；
+      IK 位置误差 4.73 cm → **3.90 cm**（同关键点基线 4.28 cm）；手部支撑最大水平漂移
+      7.0／12.9 cm → 8.1／12.9 cm，
+      右前臂在部分区间仍受 4 自由度手臂与有限腕部可达性限制。详细指标与复现命令见
+      [`output_data/runs/amp_fall_getup/REPORT.md`](output_data/runs/amp_fall_getup/REPORT.md)
 - [ ] **SMPL 零位对齐（已评估，暂不启用）**：`asset/skeleton/mjcf/skeleton.xml` 的 rest pose
       所有 body 都在 `(0,0,1)`，无有效骨长；用运动低运动帧替代后 300 帧样本的 IK 姿态残差
       13.77° → 85.01°、位置残差 1.32 → 4.04 cm。需要先从 SMPL 模型生成真正的 rest pose

@@ -122,7 +122,7 @@ robot_links:
 contact_links: [left_ankle_roll_link, right_ankle_roll_link]
 
 # -----------------------------------------------------------------------------
-# contact_points：源接触名 -> 目标侧接触点（本仓库新增，非上游字段）
+# contact_points：源足部接触名 -> 目标侧接触点（本仓库新增，非上游字段）
 #
 # 上游只支持「contact_links 与源接触名等长、逐一配对」，Origo 没有 toe / foot_end
 # body，只能给出 2 条，导致：
@@ -138,8 +138,7 @@ contact_links: [left_ankle_roll_link, right_ankle_roll_link]
 #   半径 0.01，故最低点 z = -0.04287；零位踝体原点 z = +0.04285，足底恰好落在 z = 0，
 #   与该代理一致。用 geom 写法而不是写死数值，是为了资产更新后自动跟随；也可改写为
 #   left_foot_end: {body: left_ankle_roll_link, local_offset: [-0.06770, 0.0, -0.04287]}
-# 接触点只用于「接触相最低点对齐」与接触锁定，不参与 ik_match_table；手部接触
-# （left_hand / right_hand）在 Origo 上没有对应体，故意不声明。
+# 足部接触点用于足部接触锁定；手部支撑另由 contact_frame_targets 映射到虚拟 site。
 # -----------------------------------------------------------------------------
 # 重定向后处理：足底落地校正（只改根节点 z，不改关节角与 CSV 其他列）。
 #
@@ -147,15 +146,55 @@ contact_links: [left_ankle_roll_link, right_ankle_roll_link]
 # ground_clearance_m（可上可下）；非接触帧仍只向上抬。下压量受 max_drop 限制，
 # 并做 3 帧平滑后再用「不穿地」下界兜底。g1 不配置本段，保持逐位不变。
 # -----------------------------------------------------------------------------
-ground_clearance_m: 0.0
+ground_clearance_m: null
 ground_clearance_contact_aware: true
 ground_clearance_max_drop_m: 0.05
+# 全身地面约束在 IK 中生效后，关闭仅抬／降根节点的足部后处理。
+ground_clearance_postprocess: false
 
 contact_points:
   left_foot_end: {geom: left_ankle_roll_link_collision_0}
   left_toe: {geom: left_ankle_roll_link_collision_2}
   right_foot_end: {geom: right_ankle_roll_link_collision_0}
   right_toe: {geom: right_ankle_roll_link_collision_2}
+
+contact_frame_targets:
+  left_hand:
+    frame: left_forearm_tip
+    frame_type: site
+    source_keypoint: left_hand
+    position_cost: 80.0
+  right_hand:
+    frame: right_forearm_tip
+    frame_type: site
+    source_keypoint: right_hand
+    position_cost: 80.0
+
+ik_max_joint_step_degrees:
+  joint: 12.0
+  knee_joint: 8.0
+  thigh_yaw_joint: 8.0
+# 自由关节（根节点）的逐帧位移窗口。只限制相对本帧起始位姿的增量，不改变任务。
+# 源动作根节点单帧最大旋转约 8.5°、平移约 4.5 cm；这里留出余量。
+ik_max_root_step:
+  joint: root
+  translation_m: 0.06
+  rotation_deg: 10.0
+ik_temporal_posture_cost: 0.5
+
+collision_avoidance:
+  enabled: true
+  ground_enabled: true
+  self_collision_enabled: true
+  ground_geom: ground
+  activation_distance_m: 0.05
+  ground_margin_m: 0.0
+  self_margin_m: 0.0
+  gain: 0.85
+  # 已发生穿透时每轮 IK 迭代要求恢复的比例。0.15 下仍残留约 2 cm 躯干穿透
+  # （32 帧超过 5 mm）；改为 0.5 后最终最大穿透 6.7 mm、超 5 mm 的帧降到 6，
+  # IK 位置误差仅增加约 0.02 cm。该值只作用于已穿透的几何对。
+  recovery_gain: 0.5
 
 # 接触检测参数。注意实际生效位置：
 #   contact_vel_calculate_window / contact_vel_threshold / contact_height_threshold /
@@ -304,7 +343,7 @@ key_frame_config:
   # ⚠️ 键名是「源骨架节点名」（robot_replay.py 用 child_body 查本段），不是目标链名：
   #    left_arm      -> 影响关键点 left_shoulder（驱动 left_arm_roll_link，肩）
   #    left_fore_arm -> 影响关键点 left_arm（驱动 left_elbow_pitch_link，小臂）
-  #    left_hand     -> 影响关键点 left_fore_arm（由固定前臂末端体约束位置）
+  #    left_hand     -> 生成独立的 left_hand 关键点，供 contact_frame_targets 使用
   left_arm:
     # 上臂段：g1 的 left_shoulder_roll_link 与 Origo 的 left_arm_roll_link 零位 world 旋转
     # 均为单位阵，肢段长轴同为 -Z，约定一致，不需要偏移。
@@ -370,8 +409,10 @@ key_frame_config:
 #    contact_pos_fixed_factor 由本文件生效（已确认取 15.0），其余四项由源侧配置读取。
 # 4. [未完成] head 链在 Origo 上长度为 0（被折叠到 shoulder_mean），头部姿态不被跟踪；
 #    前臂末端由 virtual_frames 表示，只跟踪位置，不跟踪前臂姿态。
-# 5. [未完成] 双臂只有 4 自由度且无腕部，手部接触（上游的 left_hand/right_hand 接触点）
-#    在 Origo 上没有对应体，抓取类动作的表现需要单独评估。
+# 5. [已完成支撑映射] 双臂只有 4 自由度且无腕部。left_hand / right_hand 接触名
+#    由 contact_frame_targets 映射到 left_forearm_tip / right_forearm_tip 虚拟 site，
+#    源关键点使用独立的 left_hand / right_hand 端点；接触区间内锁定该 site 的位置。
+#    手掌 / 抓取动作仍缺少对应末端，抓取类动作的表现需要单独评估。
 # 6. [已评估，不启用] SMPL 零位对齐：asset/skeleton/mjcf/skeleton.xml 的 rest pose
 #    所有 body 都在 (0,0,1)，无法提供有效骨长；用运动低运动帧替代后，300 帧样本的
 #    IK 姿态残差 13.77° -> 85.01°、位置残差 1.32 -> 4.04 cm，明显变差。若要做，

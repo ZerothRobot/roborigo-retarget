@@ -28,6 +28,7 @@ KNOWN_ROBOT_CONFIG_KEYS = {
     "ik_match_table",
     "contact_links",
     "contact_points",
+    "contact_frame_targets",
     "contact_vel_calculate_window",
     "contact_vel_threshold",
     "contact_height_threshold",
@@ -42,6 +43,11 @@ KNOWN_ROBOT_CONFIG_KEYS = {
     "ik_step_size",
     "ik_max_iter",
     "ik_convergence_threshold",
+    "ik_max_joint_step_degrees",
+    "ik_max_root_step",
+    "ik_temporal_posture_cost",
+    "collision_avoidance",
+    "ground_clearance_postprocess",
 }
 
 # 这四个 contact_* 实际由源侧配置读取；写在目标配置里不会生效。
@@ -149,6 +155,66 @@ def _validate_contact_points(data: dict[str, Any], errors: list[str]) -> None:
             errors.append(f"contact_points.{name} 必须声明 body 或 geom")
 
 
+def _validate_contact_frame_targets(data: dict[str, Any], errors: list[str]) -> None:
+    value = data.get("contact_frame_targets")
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        errors.append("contact_frame_targets 必须是映射")
+        return
+    for name, entry in value.items():
+        if not isinstance(entry, dict):
+            errors.append(f"contact_frame_targets.{name} 必须是映射")
+            continue
+        if not isinstance(entry.get("frame"), str) or not entry["frame"].strip():
+            errors.append(f"contact_frame_targets.{name}.frame 必须是非空字符串")
+        if entry.get("frame_type") not in {"body", "site"}:
+            errors.append(f"contact_frame_targets.{name}.frame_type 必须是 body 或 site")
+        if not isinstance(entry.get("source_keypoint"), str) or not entry["source_keypoint"].strip():
+            errors.append(f"contact_frame_targets.{name}.source_keypoint 必须是非空字符串")
+        if "position_cost" in entry and (
+            not _is_number(entry["position_cost"]) or entry["position_cost"] < 0
+        ):
+            errors.append(f"contact_frame_targets.{name}.position_cost 必须是非负数值")
+
+
+def _validate_collision_avoidance(data: dict[str, Any], errors: list[str]) -> None:
+    value = data.get("collision_avoidance")
+    if value is None:
+        return
+    if not isinstance(value, dict):
+        errors.append("collision_avoidance 必须是映射")
+        return
+    for key in ("enabled", "ground_enabled", "self_collision_enabled"):
+        if key in value and not isinstance(value[key], bool):
+            errors.append(f"collision_avoidance.{key} 必须是布尔值")
+    for key in ("ground_margin_m", "self_margin_m", "activation_distance_m"):
+        if key in value and (not _is_number(value[key]) or value[key] < 0):
+            errors.append(f"collision_avoidance.{key} 必须是非负数值")
+    for key in ("gain", "recovery_gain"):
+        if key in value and (
+            not _is_number(value[key]) or not 0 < value[key] <= 1
+        ):
+            errors.append(f"collision_avoidance.{key} 必须在 (0, 1] 范围内")
+    if "ground_geom" in value and (
+        not isinstance(value["ground_geom"], str) or not value["ground_geom"].strip()
+    ):
+        errors.append("collision_avoidance.ground_geom 必须是非空字符串")
+    pairs = value.get("exclude_self_collision_pairs", [])
+    if not isinstance(pairs, list):
+        errors.append("collision_avoidance.exclude_self_collision_pairs 必须是列表")
+    else:
+        for index, pair in enumerate(pairs):
+            if (
+                not isinstance(pair, (list, tuple))
+                or len(pair) != 2
+                or not all(isinstance(name, str) and name.strip() for name in pair)
+            ):
+                errors.append(
+                    f"collision_avoidance.exclude_self_collision_pairs[{index}] 必须是两个几何体名称"
+                )
+
+
 def validate_robot_config(path: Path, role: str = "target") -> dict[str, Any]:
     """校验机器人配置文件，返回 ok / errors / warnings。"""
     result: dict[str, Any] = {"ok": False, "role": role, "path": str(path), "errors": [], "warnings": []}
@@ -184,6 +250,39 @@ def validate_robot_config(path: Path, role: str = "target") -> dict[str, Any]:
         _validate_ik_match_table(data, errors)
     _validate_posture_cost(data, errors)
     _validate_contact_points(data, errors)
+    _validate_contact_frame_targets(data, errors)
+    _validate_collision_avoidance(data, errors)
+
+    step_limits = data.get("ik_max_joint_step_degrees")
+    if step_limits is not None:
+        if not isinstance(step_limits, dict):
+            errors.append("ik_max_joint_step_degrees 必须是关节名称子串到角度的映射")
+        else:
+            for pattern, degrees in step_limits.items():
+                if not isinstance(pattern, str) or not pattern.strip() or not _is_number(degrees) or degrees <= 0:
+                    errors.append(f"ik_max_joint_step_degrees.{pattern} 必须是正数")
+
+    if "ik_temporal_posture_cost" in data and (
+        not _is_number(data["ik_temporal_posture_cost"])
+        or data["ik_temporal_posture_cost"] < 0
+    ):
+        errors.append("ik_temporal_posture_cost 必须是非负数值")
+    root_step_limit = data.get("ik_max_root_step")
+    if root_step_limit is not None:
+        if not isinstance(root_step_limit, dict):
+            errors.append("ik_max_root_step 必须是映射")
+        else:
+            if "joint" in root_step_limit and (
+                not isinstance(root_step_limit["joint"], str) or not root_step_limit["joint"].strip()
+            ):
+                errors.append("ik_max_root_step.joint 必须是非空字符串")
+            for key in ("translation_m", "rotation_deg"):
+                if key in root_step_limit and (
+                    not _is_number(root_step_limit[key]) or root_step_limit[key] <= 0
+                ):
+                    errors.append(f"ik_max_root_step.{key} 必须是正数")
+    if "ground_clearance_postprocess" in data and not isinstance(data["ground_clearance_postprocess"], bool):
+        errors.append("ground_clearance_postprocess 必须是布尔值")
 
     for key in ("ik_step_size", "ik_convergence_threshold"):
         if key in data and not _is_number(data[key]):

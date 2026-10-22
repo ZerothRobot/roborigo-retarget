@@ -554,6 +554,8 @@ def build_robot_retarget_keypoints(
 		dict[str, np.ndarray],
 		dict[str, float | np.ndarray],
 		dict[str, bool],
+		np.ndarray,
+		np.ndarray,
 	]:
 	body_slots = {name: idx for idx, name in enumerate(REPLAY_BODY_NAMES)}
 	target_robot_links = load_robot_links_config(target_robot_config_path)
@@ -622,6 +624,23 @@ def build_robot_retarget_keypoints(
 			euler_offset,
 		)
 		ordered_quaternions[:, keypoint_idx, :] = ordered_raw_quaternions[:, keypoint_idx, :]
+	contact_keypoint_names = ("left_hand", "right_hand")
+	contact_keypoints = np.stack(
+		[retarget_keypoints[:, body_slots[name], :] for name in contact_keypoint_names], axis=1
+	).astype(np.float32)
+	contact_keypoint_quaternions = np.stack(
+		[
+			transform_key_frame_quaternions_wxyz(
+				retarget_quaternions[:, body_slots[name], :],
+				source_key_frame_axis_map.get(name, np.eye(3, dtype=np.float32)),
+				source_key_frame_offset_degrees.get(name, np.zeros(3, dtype=np.float32)),
+				key_frame_axis_map.get(name, np.eye(3, dtype=np.float32)),
+				key_frame_offset_degrees.get(name, np.zeros(3, dtype=np.float32)),
+			)
+			for name in contact_keypoint_names
+		],
+		axis=1,
+	)
 
 	return (
 		ordered_keypoints,
@@ -630,6 +649,8 @@ def build_robot_retarget_keypoints(
 		source_link_vectors,
 		link_scales,
 		link_scale_is_static,
+		contact_keypoints,
+		contact_keypoint_quaternions,
 	)
 
 
@@ -929,6 +950,8 @@ def main() -> None:
 		source_link_vectors,
 		link_scales,
 		link_scale_is_static,
+		contact_keypoints,
+		contact_keypoint_quaternions,
 	) = build_robot_retarget_keypoints(
 		source_positions=positions,
 		source_quaternions=quaternions,
@@ -954,12 +977,24 @@ def main() -> None:
 		skeleton_link_vectors=source_link_vectors,
 		knee_angle_offset_degrees=knee_angle_offset_degrees,
 	)
+	root_positions_before_scale = retarget_keypoints[:, 0, :].copy()
 	retarget_keypoints = scale_keypoint_frame_displacements(
 		keypoints=retarget_keypoints,
 		displacement_scale=leg_displacement_scale,
 		root_keypoint_idx=0,
 	)
-	keypoint_names = ["hips_mean", *list(target_robot_links.keys()), *extra_keypoint_names]
+	contact_keypoints += (retarget_keypoints[:, 0, :] - root_positions_before_scale)[:, None, :]
+	retarget_keypoints = np.concatenate((retarget_keypoints, contact_keypoints), axis=1)
+	retarget_keypoint_quaternions = np.concatenate(
+		(retarget_keypoint_quaternions, contact_keypoint_quaternions), axis=1
+	)
+	keypoint_names = [
+		"hips_mean",
+		*list(target_robot_links.keys()),
+		*extra_keypoint_names,
+		"left_hand",
+		"right_hand",
+	]
 	retarget_keypoints, contact_height_offsets = offset_keypoints_by_contact_height(
 		keypoints=retarget_keypoints,
 		keypoint_names=keypoint_names,
