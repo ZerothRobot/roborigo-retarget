@@ -3,10 +3,11 @@
 """
 内容：
     使用当前 Origo 重定向算法，将 E1 AMP 动作转换为 Origo AMP 训练数据。
-    读取 E1 npz，生成中间 CSV，执行关键点重定向和 IK，并输出 30 FPS 的 Origo npz。
+    读取 E1 npz，生成中间 CSV，执行关键点重定向和 IK，并输出 Origo npz。
+    默认按 --fps-in/--fps-out 固定帧率；--use-source-fps 按每个源文件的 fps 处理。
 
 用法：
-    uv run --project . python tools/migrate_e1_to_origo.py
+    python tools/migrate_e1_to_origo.py --use-source-fps --output-dir <dir>
 """
 
 from __future__ import annotations
@@ -50,6 +51,17 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
     parser.add_argument("--fps-in", type=int, default=100)
     parser.add_argument("--fps-out", type=int, default=30)
+    parser.add_argument(
+        "--use-source-fps",
+        action="store_true",
+        help="按每个 E1 源 npz 自带的 fps 重定向并导出，不再统一使用 --fps-in/--fps-out。",
+    )
+    parser.add_argument(
+        "--work-suffix",
+        type=str,
+        default="",
+        help="中间 CSV/关键点文件名后缀，避免覆盖 output_data/robot_motion 下已有结果。",
+    )
     parser.add_argument("--motion", nargs="*", help="Only process these input stems.")
     parser.add_argument("--keep-work", action="store_true", help="Keep intermediate files under the output directory.")
     return parser.parse_args()
@@ -146,18 +158,25 @@ def main() -> None:
             "robot_xml_path": str(e1_xml), "keypoints_path": str(work / "unused_keypoints.pkl")})
         for source in sources:
             stem = source.stem
-            source_csv = work / f"{stem}_e1.csv"
-            keypoints = work / f"{stem}_keypoints.pkl"
+            work_stem = f"{stem}{args.work_suffix}"
+            source_fps = float(np.asarray(np.load(source)["fps"]).reshape(-1)[0])
+            fps_in = source_fps if args.use_source_fps else float(args.fps_in)
+            fps_out = source_fps if args.use_source_fps else float(args.fps_out)
+            if not np.isfinite(fps_in) or fps_in <= 0.0 or not np.isfinite(fps_out) or fps_out <= 0.0:
+                raise ValueError(f"{source.name}: invalid fps in={fps_in} out={fps_out}")
+            source_csv = work / f"{work_stem}_e1.csv"
+            keypoints = work / f"{work_stem}_keypoints.pkl"
             write_config(REPO_ROOT / "config/robot/origo.yaml", target_config, {
                 "robot_xml_path": str(ORIGO_XML), "keypoints_path": str(keypoints)})
             write_source_csv(source, source_csv, expected_e1_joints)
-            run_command([sys.executable, str(REPO_ROOT / "scripts/robot_replay.py"), "--no-viewer", "--motion-file", str(source_csv), "--source-robot-config", str(source_config), "--target-robot-config", str(target_config), "--fps", str(args.fps_in), "--output-path", str(keypoints)], REPO_ROOT)
+            print(f"[migrate] {stem}: source_fps={source_fps:g} fps_in={fps_in:g} fps_out={fps_out:g}", flush=True)
+            run_command([sys.executable, str(REPO_ROOT / "scripts/robot_replay.py"), "--no-viewer", "--motion-file", str(source_csv), "--source-robot-config", str(source_config), "--target-robot-config", str(target_config), "--fps", f"{fps_in:g}", "--output-path", str(keypoints)], REPO_ROOT)
             run_command([sys.executable, str(REPO_ROOT / "scripts/robot_retarget.py"), "--config", str(target_config), "--no-render-debug"], REPO_ROOT)
-            generated = REPO_ROOT / "output_data/robot_motion" / f"{stem}_origo.csv"
+            generated = REPO_ROOT / "output_data/robot_motion" / f"{work_stem}_origo.csv"
             if not generated.exists():
                 raise FileNotFoundError(f"Retarget output not found: {generated}")
-            csv_to_npz(generated, output_dir / f"{stem}.npz", args.fps_out)
-            print(f"Wrote {output_dir / f'{stem}.npz'}", flush=True)
+            csv_to_npz(generated, output_dir / f"{stem}.npz", fps_out)
+            print(f"Wrote {output_dir / f'{stem}.npz'} ({fps_out:g} fps)", flush=True)
         if args.keep_work:
             kept = output_dir / ".migration_work"
             if kept.exists():

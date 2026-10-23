@@ -284,6 +284,10 @@ def canonicalize_contact_name(body_name: str) -> str:
 		return "left_foot_end"
 	if "right" in lower and "foot" in lower and "end" in lower:
 		return "right_foot_end"
+	if "left" in lower and "ankle" in lower:
+		return "left_foot_end"
+	if "right" in lower and "ankle" in lower:
+		return "right_foot_end"
 	if "left" in lower and ("hand" in lower or "wrist" in lower):
 		return "left_hand"
 	if "right" in lower and ("hand" in lower or "wrist" in lower):

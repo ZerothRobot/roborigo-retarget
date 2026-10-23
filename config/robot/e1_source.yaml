@@ -1,13 +1,16 @@
+# E1 源配置：由 tools/migrate_e1_to_origo.py 使用。
+# robot_xml_path / keypoints_path 会在迁移时被 --e1-xml 与临时关键点路径覆盖。
 robot_xml_path: "asset/robot/e1_description/mjcf/e1.xml"
 verbose: False
 render_debug: False
 keypoints_path: "output_data/keypoints/e1/walk_from_e1_keypoints.pkl"
 
-# Contact helpers: canonicalized to left/right_foot_end, left/right_toe,
-# left/right_hand by robot_replay.canonicalize_contact_name.
-contact_links: [left_foot_end, left_toe,
-                right_foot_end, right_toe,
-                left_hand, right_hand]
+# DroidUpE1 21-DoF source. canonicalize_contact_name maps ankle-roll bodies to
+# left/right_foot_end and wrist bodies to left/right_hand; this source has no
+# separate toe body.
+contact_links: [left_ankle_roll_link,
+                right_ankle_roll_link,
+                left_wrist_roll_link, right_wrist_roll_link]
 
 contact_vel_calculate_window: 6
 contact_vel_threshold: 0.5
@@ -16,24 +19,24 @@ contact_height_lpf_alpha: 0.15
 contact_pos_fixed_factor: 15.0
 
 robot_links:
-  left_hip: [hips_sphere, left_hip_pitch_link]
+  left_hip: [pelvis, left_hip_pitch_link]
   left_thigh: [left_hip_pitch_link, left_knee_link]
   left_calf: [left_knee_link, left_ankle_roll_link]
 
-  right_hip: [hips_sphere, right_hip_pitch_link]
+  right_hip: [pelvis, right_hip_pitch_link]
   right_thigh: [right_hip_pitch_link, right_knee_link]
   right_calf: [right_knee_link, right_ankle_roll_link]
 
-  neck: [hips_sphere, neck_sphere]
-  head: [neck_sphere, head_sphere]
+  neck: [pelvis, torso_link]
+  head: [torso_link, head_pitch_link]
 
-  left_shoulder: [neck_sphere, left_shoulder_pitch_link]
+  left_shoulder: [torso_link, left_shoulder_pitch_link]
   left_arm: [left_shoulder_pitch_link, left_elbow_link]
-  left_fore_arm: [left_elbow_link, left_hand]
+  left_fore_arm: [left_elbow_link, left_wrist_roll_link]
 
-  right_shoulder: [neck_sphere, right_shoulder_pitch_link]
+  right_shoulder: [torso_link, right_shoulder_pitch_link]
   right_arm: [right_shoulder_pitch_link, right_elbow_link]
-  right_fore_arm: [right_elbow_link, right_hand]
+  right_fore_arm: [right_elbow_link, right_wrist_roll_link]
 
 key_frame_config:
   hips_mean:

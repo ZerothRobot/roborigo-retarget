@@ -76,7 +76,8 @@ origo-retarget/
 │   ├── retarget_from_robot.sh    # 源机器人动作 → 目标机器人（一键）
 │   └── retarget_from_smplx.sh    # SMPL-X 人体动作 → 目标机器人（一键）
 ├── tools/
-│   └── migrate_e1_to_origo.py   # E1 AMP → Origo AMP 批量迁移
+│   ├── migrate_e1_to_origo.py   # E1 AMP → Origo AMP 批量迁移
+│   └── export_amp_motion.py     # Origo CSV → AMP npz（可按 fall→getup 切段）
 ├── tool/
 │   ├── render_compare.py         # 多个目标机器人并排渲染成 MP4 / 抽帧拼图（人工校验）
 │   └── motion_metrics.py         # 足底高度 / IK 残差 / 限位统计（定量校验）
@@ -184,6 +185,30 @@ python scripts/convert_bones_to_lafan1.py --input-csv dataset/bones_g1_origin/bo
 ```
 
 运行结束后，重定向好的机器人动作落在 `output_data/robot_motion/` 下。
+
+### 3b）AMP 训练数据导出
+
+`tools/migrate_e1_to_origo.py` 把 E1 AMP npz 批量重定向并导出为 Origo AMP npz。
+`--use-source-fps` 按每个 E1 文件自带的 fps 重定向与标注；`--work-suffix` 避免覆盖
+`output_data/robot_motion/` 下已有的 CSV：
+
+```bash
+python tools/migrate_e1_to_origo.py \
+  --source-dir /path/to/DroidUpE1_mjlab/dataset/e1_21dof/amp \
+  --e1-xml /path/to/DroidUpE1_mjlab/src/assets/e1_21dof/mjcf/E1_21dof.xml \
+  --output-dir ../origo-rl-mjlab/src/origo_rl_mjlab/assets/motions/origo/amp_omni_20261023 \
+  --use-source-fps --work-suffix _v2
+```
+
+`tools/export_amp_motion.py` 把单个 Origo 重定向 CSV 导出为 AMP npz；`--segment-getup`
+按根高把一段长序列切成 fall→getup 片段：
+
+```bash
+python tools/export_amp_motion.py \
+  --csv output_data/robot_motion/amp_fallAndGetUp1_subject1_from_g1_optimized_origo.csv \
+  --output-dir ../origo-rl-mjlab/src/origo_rl_mjlab/assets/motions/origo/amp_recovery_origo_20261023 \
+  --fps 50 --prefix fallAndGetUp_origo --segment-getup
+```
 
 ### 4）预览渲染（人工校验）
 
