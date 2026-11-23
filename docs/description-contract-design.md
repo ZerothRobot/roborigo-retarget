@@ -1,8 +1,8 @@
-# Origo 描述契约接入设计
+# RoboRigo 描述契约接入设计
 
 ## 目标
 
-重定向仓库的 Origo 资产生成器和 Isaac Lab 配置不再另行维护关节力矩、速度、站立高度、初始姿态与 IMU 安装参数，统一读取 `origo-description`。
+重定向仓库的 RoboRigo 资产生成器和 Isaac Lab 配置不再另行维护关节力矩、速度、站立高度、初始姿态与 IMU 安装参数，统一读取 `roborigo-description`。
 
 ## 数据来源
 

@@ -133,7 +133,7 @@ def build_source_preview_payload(
       "joints": [0.0] * len(joint_names(workspace)),
     })
 
-  detected = robot or "origo"
+  detected = robot or "roborigo"
   contacts = data.get("contact_states")
   contact_frames = []
   if contacts is not None:
@@ -142,7 +142,7 @@ def build_source_preview_payload(
       contact_frames = [[bool(value) for value in contact_array[index].tolist()] for index in indices]
   return {
     "schema_version": "1.1",
-    "kind": "origo_human_source_preview",
+    "kind": "roborigo_human_source_preview",
     "motion": str(keypoints_path),
     "robot": detected,
     "fps": preview_fps,
@@ -230,7 +230,7 @@ def build_payload(
 
   return {
     "schema_version": "1.1",
-    "kind": "origo_retarget_preview",
+    "kind": "roborigo_retarget_preview",
     "motion": str(motion_path),
     "robot": detected,
     "fps": float(fps),

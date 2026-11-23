@@ -4,7 +4,7 @@
     生成 Web 三维回放 payload。
 
 用法：
-    python scripts/preview_payload.py --workspace /path/to/Zeroth-Origo \
+    python scripts/preview_payload.py --workspace /path/to/Zeroth-RoboRigo \
       --motion motion.csv --fps 30 --output /tmp/preview.json
 """
 
@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from origo_retarget.preview import main
+from roborigo_retarget.preview import main
 
 if __name__ == "__main__":
   raise SystemExit(main())

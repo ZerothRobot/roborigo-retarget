@@ -22,7 +22,7 @@ class EndToEndRobotTest(unittest.TestCase):
   @unittest.skipUnless(FIXTURE.is_file() and (ROOT / ".venv/bin/python").is_file(), "缺少机器人 CSV 样本或 .venv")
   def test_robot_slice_runs_and_passes_gate(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
-      work = Path(directory) / "origo-retarget"
+      work = Path(directory) / "roborigo-retarget"
       work.mkdir()
       for name in ("config", "asset", "scripts", "src"):
         os.symlink(ROOT / name, work / name)
@@ -40,7 +40,7 @@ class EndToEndRobotTest(unittest.TestCase):
           "--source", str(FIXTURE),
           "--source-type", "robot",
           "--source-robot", "g1",
-          "--target-robot", "origo",
+          "--target-robot", "roborigo",
           "--name", "e2e_robot",
           "--start-frame", "600",
           "--end-frame", "619",

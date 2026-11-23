@@ -1,4 +1,4 @@
-# E1 源配置：由 tools/migrate_e1_to_origo.py 使用。
+# E1 源配置：由 tools/migrate_e1_to_roborigo.py 使用。
 # robot_xml_path / keypoints_path 会在迁移时被 --e1-xml 与临时关键点路径覆盖。
 robot_xml_path: "asset/robot/e1_description/mjcf/e1.xml"
 verbose: False

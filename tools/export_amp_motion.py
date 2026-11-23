@@ -2,15 +2,15 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    将 Origo 重定向 CSV 导出为 AMP 训练 npz；可选按根节点高度切分 fall→getup 片段。
+    将 RoboRigo 重定向 CSV 导出为 AMP 训练 npz；可选按根节点高度切分 fall→getup 片段。
     输出包含 joint_pos / joint_vel / body_pos_w / body_quat_w / body_lin_vel_w /
-    body_ang_vel_w / fps / joint_names / body_names，供 origo-rl-mjlab 的 AMPLoader 使用。
+    body_ang_vel_w / fps / joint_names / body_names，供 roborigo-rl-mjlab 的 AMPLoader 使用。
 
 用法：
     python tools/export_amp_motion.py \
-        --csv output_data/robot_motion/amp_fallAndGetUp1_subject1_from_g1_optimized_origo.csv \
-        --output-dir ../origo-rl-mjlab/src/origo_rl_mjlab/assets/motions/origo/amp_recovery_origo_20261023 \
-        --fps 50 --prefix fallAndGetUp_origo --segment-getup
+        --csv output_data/robot_motion/amp_fallAndGetUp1_subject1_from_g1_optimized_roborigo.csv \
+        --output-dir ../roborigo-rl-mjlab/src/roborigo_rl_mjlab/assets/motions/roborigo/amp_recovery_roborigo_20261023 \
+        --fps 50 --prefix fallAndGetUp_roborigo --segment-getup
 """
 
 from __future__ import annotations
@@ -23,12 +23,12 @@ from pathlib import Path
 import numpy as np
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from migrate_e1_to_origo import csv_to_npz  # noqa: E402
+from migrate_e1_to_roborigo import csv_to_npz  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Export an Origo retarget CSV to AMP npz.")
-    parser.add_argument("--csv", type=Path, required=True, help="Origo 重定向 CSV")
+    parser = argparse.ArgumentParser(description="Export an RoboRigo retarget CSV to AMP npz.")
+    parser.add_argument("--csv", type=Path, required=True, help="RoboRigo 重定向 CSV")
     parser.add_argument("--output-dir", type=Path, required=True, help="npz 输出目录")
     parser.add_argument("--fps", type=float, required=True, help="CSV 的真实帧率")
     parser.add_argument("--prefix", type=str, default="motion", help="输出文件名前缀")
@@ -110,7 +110,7 @@ def main() -> int:
         segments = [(0, len(rows))]
 
     print(f"[export] {csv_path} frames={len(rows)} fps={args.fps:g} segments={len(segments)}")
-    with tempfile.TemporaryDirectory(prefix="origo_amp_export_") as temporary:
+    with tempfile.TemporaryDirectory(prefix="roborigo_amp_export_") as temporary:
         work = Path(temporary)
         for index, (start, end) in enumerate(segments, start=1):
             clip_csv = work / f"{args.prefix}_{index:02d}.csv"

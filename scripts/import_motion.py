@@ -1,7 +1,7 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    使用 origo-retarget 内置解析器将 BVH / GLB / glTF 转换为统一骨架 NPZ。
+    使用 roborigo-retarget 内置解析器将 BVH / GLB / glTF 转换为统一骨架 NPZ。
     不调用外部动作处理工程。
 
 用法：
@@ -16,11 +16,11 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from origo_retarget.importers import import_motion_to_npz
+from roborigo_retarget.importers import import_motion_to_npz
 
 
 def main() -> int:
-  parser = argparse.ArgumentParser(description="Import BVH / GLB / glTF into the Origo unified skeleton format.")
+  parser = argparse.ArgumentParser(description="Import BVH / GLB / glTF into the RoboRigo unified skeleton format.")
   parser.add_argument("source", type=Path)
   parser.add_argument("--output", type=Path, required=True)
   parser.add_argument("--source-unit", choices=("auto", "cm", "mm", "m"), default="auto")

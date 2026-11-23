@@ -8,14 +8,14 @@
 
 | 层 | 归属 | 内容 |
 |---|---|---|
-| 动作读取 | `origo-retarget` | CSV/NPZ 布局、关节顺序、fps、机器人识别 |
-| 指标与校验 | `origo-retarget` | 足底、IK 残差、NaN、关节越限的口径 |
-| 预览 payload | `origo-retarget` | 帧、root 位姿、关节角、limit、issue、metrics |
-| 任务编排 | `origo-retarget` | replay → retarget → metrics → report.json |
-| HTTP 服务 | `origo-pipeline` | `/api/motion/playback`、任务状态与报告 |
-| 三维渲染 | `origo-pipeline` | Three.js 播放器、时间轴、图层、指标面板 |
+| 动作读取 | `roborigo-retarget` | CSV/NPZ 布局、关节顺序、fps、机器人识别 |
+| 指标与校验 | `roborigo-retarget` | 足底、IK 残差、NaN、关节越限的口径 |
+| 预览 payload | `roborigo-retarget` | 帧、root 位姿、关节角、limit、issue、metrics |
+| 任务编排 | `roborigo-retarget` | replay → retarget → metrics → report.json |
+| HTTP 服务 | `roborigo-pipeline` | `/api/motion/playback`、任务状态与报告 |
+| 三维渲染 | `roborigo-pipeline` | Three.js 播放器、时间轴、图层、指标面板 |
 
-`origo-retarget` 不启动 HTTP 服务；`origo-pipeline` 不实现 CSV 关节顺序或指标口径。
+`roborigo-retarget` 不启动 HTTP 服务；`roborigo-pipeline` 不实现 CSV 关节顺序或指标口径。
 
 ## 公开入口
 
@@ -29,9 +29,9 @@ scripts/preview_payload.py   # Web 三维回放 payload
 ```json
 {
   "schema_version": "1.1",
-  "kind": "origo_retarget_preview",
-  "motion": "output_data/robot_motion/walk_origo.csv",
-  "robot": "origo",
+  "kind": "roborigo_retarget_preview",
+  "motion": "output_data/robot_motion/walk_roborigo.csv",
+  "robot": "roborigo",
   "fps": 30.0,
   "joint_names": ["left_thigh_pitch_joint", "..."],
   "joint_limits": {"left_thigh_pitch_joint": {"lower": -1.2, "upper": 1.2}},
@@ -50,7 +50,7 @@ scripts/preview_payload.py   # Web 三维回放 payload
   },
   "metrics": {},
   "source": {
-    "keypoints": "output_data/keypoints/origo/walk_origo_keypoints.pkl",
+    "keypoints": "output_data/keypoints/roborigo/walk_roborigo_keypoints.pkl",
     "names": ["hips_mean", "left_hip", "..."],
     "contact_names": ["left_foot_end", "..."],
     "contact_states": [[true, false]],
@@ -66,7 +66,7 @@ scripts/preview_payload.py   # Web 三维回放 payload
 - 根位移在播放器中按相对首帧处理，避免模型默认站立高度被重复叠加；
 - 默认 `--max-frames 0`，输出全部帧；只有显式传入正数时才按 `ceil(frame_count / max_frames)` 采样，采样仅影响浏览器传输与渲染，不修改 CSV；
 - `metrics` 可选，来自 `tool/motion_metrics.py --json`；
-- `source` 可选，来自重定向关键点 PKL；当前渲染 19 个关键点的骨架，暂不加载完整源机器人网格。工作台只接受 `origo-retarget/output_data/keypoints` 下的本地生成文件。
+- `source` 可选，来自重定向关键点 PKL；当前渲染 19 个关键点的骨架，暂不加载完整源机器人网格。工作台只接受 `roborigo-retarget/output_data/keypoints` 下的本地生成文件。
 
 ## 工作流接入
 

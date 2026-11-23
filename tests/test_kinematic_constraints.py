@@ -9,8 +9,8 @@ import mink
 import mujoco
 import numpy as np
 
-from origo_retarget.collision import DistancePairLimit, build_collision_avoidance_limits
-from origo_retarget.temporal import FrameFreeJointStepLimit, FrameJointStepLimit
+from roborigo_retarget.collision import DistancePairLimit, build_collision_avoidance_limits
+from roborigo_retarget.temporal import FrameFreeJointStepLimit, FrameJointStepLimit
 
 
 class KinematicConstraintTest(unittest.TestCase):

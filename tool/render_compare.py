@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 # ---------------------------------------------------------------------------
-# 本文件由 Origo 编写，非上游 ccrpRepo/robot_retargeter 的内容。
+# 本文件由 RoboRigo 编写，非上游 ccrpRepo/robot_retargeter 的内容。
 # 见 THIRD_PARTY_NOTICES.md 的「本仓库所做的修改」一节。
 # ---------------------------------------------------------------------------
 """把多个目标机器人的重定向结果并排渲染成 MP4 / 拼图，供人工校验。
 
 场景构建沿用 ``scripts/multi_robot_visualize.py`` 的做法（合并 MJCF、网格地面、
 前缀挂载、关闭碰撞），区别是不打开交互式窗口，而是离屏渲染（EGL）并加了相机
-跟随，便于把 g1 与 Origo 放进同一画面逐帧对比。
+跟随，便于把 g1 与 RoboRigo 放进同一画面逐帧对比。
 
 渲染只显示可视网格：合并场景时把碰撞几何（box / capsule 等凸包代理）统一改判到
 专用渲染组并整组关闭，避免它们盖住可视网格。需要时可用 ``--show-collision`` 打开。
@@ -17,10 +17,10 @@
 
 用法::
 
-    # 全片段 MP4（g1 在左、Origo 在右）
+    # 全片段 MP4（g1 在左、RoboRigo 在右）
     MUJOCO_GL=egl python tool/render_compare.py \
-        --motion dance1_subject2_from_g1 --robots g1 origo \
-        --out output_data/preview/g1_vs_origo.mp4
+        --motion dance1_subject2_from_g1 --robots g1 roborigo \
+        --out output_data/preview/g1_vs_roborigo.mp4
 
     # 只渲染上半身特写片段
     MUJOCO_GL=egl python tool/render_compare.py \
@@ -47,12 +47,12 @@ import numpy as np
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 ROBOT_XML = {
     "g1": "asset/robot/g1_description/mjcf/g1.xml",
-    "origo": "asset/robot/origo/mjcf/origo.xml",
+    "roborigo": "asset/robot/roborigo/mjcf/roborigo.xml",
 }
 
 # 碰撞体在合并场景时统一改判到该渲染组并整组关闭。本工具只做运动学预览，
 # 碰撞几何是 box / capsule 等凸包代理，会盖住可视网格且与动作无关。
-# 各模型的碰撞体原本都在 group 0，可视体在 group 1（g1）或 group 2（Origo）；
+# 各模型的碰撞体原本都在 group 0，可视体在 group 1（g1）或 group 2（RoboRigo）；
 # 这里按 contype/conaffinity 判定碰撞体，不依赖上游的分组习惯。
 COLLISION_GEOM_GROUP = 3
 
@@ -173,8 +173,8 @@ def main() -> None:
     )
     parser.add_argument("--motion", default="dance1_subject2_from_g1",
                         help="output_data/robot_motion 下的动作名（默认 dance1_subject2_from_g1）")
-    parser.add_argument("--robots", nargs="+", default=["g1", "origo"],
-                        help="参与对比的机器人（默认 g1 origo），按给定顺序从左到右摆放")
+    parser.add_argument("--robots", nargs="+", default=["g1", "roborigo"],
+                        help="参与对比的机器人（默认 g1 roborigo），按给定顺序从左到右摆放")
     parser.add_argument("--mode", choices=["video", "sheet"], default="video",
                         help="video=写 MP4；sheet=抽帧拼成 PNG")
     parser.add_argument("--out", required=True, help="输出文件路径")

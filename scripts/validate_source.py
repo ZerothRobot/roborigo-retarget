@@ -5,7 +5,7 @@
     不启动重定向，只返回 ok / reason / frame_count。
 
 用法：
-    python scripts/validate_source.py --workspace /path/to/Zeroth-Origo \
+    python scripts/validate_source.py --workspace /path/to/Zeroth-RoboRigo \
       --path motion.npz --source-type smplx
 """
 
@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from origo_retarget.motion import validate_source
+from roborigo_retarget.motion import validate_source
 
 
 def main() -> int:

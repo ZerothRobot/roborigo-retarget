@@ -1,4 +1,4 @@
-# Runtime dependencies for origo-retarget.
+# Runtime dependencies for roborigo-retarget.
 #
 # 迁移自 ccrpRepo/robot_retargeter（https://github.com/ccrpRepo/robot_retargeter），
 # 版本下限沿用上游在 Python 3.11 的 `mjlab` conda 环境中验证过的取值。

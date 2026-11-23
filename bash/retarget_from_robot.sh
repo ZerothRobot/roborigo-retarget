@@ -14,11 +14,11 @@ set -euo pipefail
 # VIS_ROBOTS may contain one or more robot names separated by spaces. Steps 1
 # and 2 are repeated for each robot (using config/robot/<robot>.yaml), then
 # step 3 visualizes them all together.
-#   e.g. VIS_ROBOTS="g1 origo" ./bash/retarget_from_robot.sh
+#   e.g. VIS_ROBOTS="g1 roborigo" ./bash/retarget_from_robot.sh
 
 ROBOT_MOTION_FILE="${ROBOT_MOTION_FILE:-dataset/lafan1_g1/dance1_subject2.csv}"
 ORIGIN_ROBOT="${ORIGIN_ROBOT:-g1}"
-VIS_ROBOTS="${VIS_ROBOTS:-g1 origo}"
+VIS_ROBOTS="${VIS_ROBOTS:-g1 roborigo}"
 SOURCE_FPS="${SOURCE_FPS:-30}"
 RENDER_FPS="${RENDER_FPS:-30}"
 

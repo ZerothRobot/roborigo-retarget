@@ -316,7 +316,7 @@ def main() -> int:
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
 
-    config = yaml.safe_load((PROJECT_ROOT / "config/robot/origo.yaml").read_text(encoding="utf-8"))
+    config = yaml.safe_load((PROJECT_ROOT / "config/robot/roborigo.yaml").read_text(encoding="utf-8"))
     with args.keypoints.open("rb") as handle:
         keypoints = pickle.load(handle)
     model = load_model(config)

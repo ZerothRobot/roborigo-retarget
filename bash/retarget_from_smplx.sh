@@ -14,10 +14,10 @@ set -euo pipefail
 # VIS_ROBOTS may contain one or more robot names separated by spaces. Steps 1
 # and 2 are repeated for each robot (using config/robot/<robot>.yaml), then
 # step 3 visualizes them all together.
-#   e.g. VIS_ROBOTS="g1 origo" ./bash/retarget_from_smplx.sh
+#   e.g. VIS_ROBOTS="g1 roborigo" ./bash/retarget_from_smplx.sh
 
 SMPL_MOTION_FILE="${SMPL_MOTION_FILE:-dataset/ACCAD/Form_1_stageii.npz}"
-VIS_ROBOTS="${VIS_ROBOTS:-g1 origo}"
+VIS_ROBOTS="${VIS_ROBOTS:-g1 roborigo}"
 SOURCE_FPS="${SOURCE_FPS:-120}"
 RENDER_FPS="${RENDER_FPS:-30}"
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # ---------------------------------------------------------------------------
-# 本文件由 Origo 编写，非上游 ccrpRepo/robot_retargeter 的内容。
+# 本文件由 RoboRigo 编写，非上游 ccrpRepo/robot_retargeter 的内容。
 # 见 THIRD_PARTY_NOTICES.md 的「本仓库所做的修改」一节。
 # ---------------------------------------------------------------------------
 """对重定向输出的关节轨迹做定量校验，输出脚底高度、IK 残差与限位统计。
@@ -21,10 +21,10 @@
 
 用法::
 
-    python tool/motion_metrics.py --motion Form_1_stageii --robots g1 origo
-    python tool/motion_metrics.py --motion dance1_subject2_from_g1 --robots g1 origo --json out.json
-    python tool/motion_metrics.py --motion amp_fallAndGetUp1_subject1_from_g1_optimized --robots origo \
-        --keypoints output_data/keypoints/origo/amp_fallAndGetUp1_subject1_from_g1_optimized_keypoints.pkl
+    python tool/motion_metrics.py --motion Form_1_stageii --robots g1 roborigo
+    python tool/motion_metrics.py --motion dance1_subject2_from_g1 --robots g1 roborigo --json out.json
+    python tool/motion_metrics.py --motion amp_fallAndGetUp1_subject1_from_g1_optimized --robots roborigo \
+        --keypoints output_data/keypoints/roborigo/amp_fallAndGetUp1_subject1_from_g1_optimized_keypoints.pkl
 """
 
 from __future__ import annotations
@@ -97,7 +97,7 @@ def foot_mesh_vertices(model: mujoco.MjModel, body_ids: list[int]) -> list[tuple
     """收集若干 body 上全部可视 geom（跳过碰撞代理），用于求足底最低点。
 
     返回 ``(geom_id, geom_type, payload)`` 列表：mesh 为顶点数组，sphere 为半径，
-    capsule / cylinder 为 ``(半径, 半长)``，box 为三边半长。这样两种机器人（Origo
+    capsule / cylinder 为 ``(半径, 半长)``，box 为三边半长。这样两种机器人（RoboRigo
     足底是网格、g1 足底既有网格也有足底标记球）都能覆盖。
     """
     entries: list[tuple[int, int, object]] = []
@@ -178,7 +178,7 @@ def included_angle_deg(first: np.ndarray, second: np.ndarray, third: np.ndarray)
 
 
 def arm_reachability(model: mujoco.MjModel, keypoint_names: list[str], positions: np.ndarray, config: dict) -> dict:
-    """统计关键点肘内角与 Origo 肘关节几何可达范围的对比。"""
+    """统计关键点肘内角与 RoboRigo 肘关节几何可达范围的对比。"""
     index = {name: idx for idx, name in enumerate(keypoint_names)}
     virtual_frames = config.get("virtual_frames") or {}
     report: dict = {}

@@ -21,7 +21,7 @@ Usage:
 	# Use a specific motion file and playback fps
 	python scripts/smpl_replay.py \
 		--motion_file dataset/private/test_video_world_params.npz \
-		--robot-config config/robot/origo.yaml \
+		--robot-config config/robot/roborigo.yaml \
 		--fps 30
 """
 
@@ -121,7 +121,7 @@ BODY_LOCAL_DIRECTIONS = {
 	"right_fore_arm": np.array([-1.0, 0.0, 0.0], dtype=np.float32),
 }
 
-DEFAULT_ROBOT_CONFIG_PATH = Path("config/robot/origo.yaml")
+DEFAULT_ROBOT_CONFIG_PATH = Path("config/robot/roborigo.yaml")
 DEFAULT_SKELETON_CONFIG_PATH = Path("config/skeleton/skeleton.yaml")
 RETARGET_KEYPOINT_RGBA = np.array([0.1, 0.9, 1.0, 0.85], dtype=np.float32)
 RETARGET_KEYPOINT_RADIUS = 0.05
@@ -490,7 +490,7 @@ def load_derived_body_centers_config(config_path: Path) -> dict[str, tuple[str, 
 def load_virtual_frames_config(config_path: Path) -> dict[str, tuple[str, np.ndarray]]:
 	"""读取目标配置中可选的 ``virtual_frames`` 段：名字 -> (父 body, 局部位置)。
 
-	用于表达目标模型上没有独立 body、但重定向需要跟踪的参考点（例如 Origo 前臂
+	用于表达目标模型上没有独立 body、但重定向需要跟踪的参考点（例如 RoboRigo 前臂
 	远端）。运行期把它作为 MuJoCo site 加到模型里，不改动机器人资产本身。
 	"""
 	if not config_path.exists():
@@ -716,7 +716,7 @@ def compute_contact_point_offset_in_anchor_frame(
 	"""把目标 body 坐标系下的接触点换算到锚点 body 坐标系。
 
 	要求目标 body 与锚点 body 之间是刚性连接（同一 body 或固定关节子体）；
-	Origo 的 contact_points 直接挂在踝体（即锚点）上，此处为恒等变换。
+	RoboRigo 的 contact_points 直接挂在踝体（即锚点）上，此处为恒等变换。
 	"""
 	if anchor_body == target_body:
 		return np.asarray(target_local_offset, dtype=np.float32).reshape(3)
@@ -1290,7 +1290,7 @@ def append_robot_foot_keypoints(
 		anchor_positions = keypoints[:, anchor_idx, :]
 		anchor_quaternions = keypoint_quaternions[:, anchor_idx, :]
 
-		# contact_points 优先：接触点允许直接挂在锚点 body 上（Origo 的足底即踝体上的一点）
+		# contact_points 优先：接触点允许直接挂在锚点 body 上（RoboRigo 的足底即踝体上的一点）
 		if contact_name in contact_points:
 			target_body_name, target_local_offset = contact_points[contact_name]
 			local_offset = compute_contact_point_offset_in_anchor_frame(

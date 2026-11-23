@@ -1,13 +1,13 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    同步录制 BVH 原始骨架与 Origo 重定向动作，用于检查源动作和目标关节跳变。
-    左侧显示按 BVH 层级绘制的原始人体骨架，右侧显示 MuJoCo Origo 模型。
+    同步录制 BVH 原始骨架与 RoboRigo 重定向动作，用于检查源动作和目标关节跳变。
+    左侧显示按 BVH 层级绘制的原始人体骨架，右侧显示 MuJoCo RoboRigo 模型。
 
 用法：
     MUJOCO_GL=egl python scripts/record_retarget_diagnostic.py \
       --source tests/fixtures/source_motions/LAFAN/dance1_subject2.bvh \
-      --motion output_data/robot_motion/copied_lafan_dance1_subject2_20261021_origo.csv \
+      --motion output_data/robot_motion/copied_lafan_dance1_subject2_20261021_roborigo.csv \
       --report output_data/retarget_diagnostics/copied_lafan_dance1_subject2_20261021/report.json \
       --output output_data/retarget_diagnostics/copied_lafan_dance1_subject2_20261021/diagnostic.mp4
 """
@@ -29,7 +29,7 @@ from PIL import Image, ImageDraw
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from origo_retarget.importers import (
+from roborigo_retarget.importers import (
   _bvh_to_arrays,
   _gltf_to_arrays,
   _parse_bvh,
@@ -141,7 +141,7 @@ def make_source_panel(
 
 
 def main() -> int:
-  parser = argparse.ArgumentParser(description="Record synchronized raw BVH and Origo motion views.")
+  parser = argparse.ArgumentParser(description="Record synchronized raw BVH and RoboRigo motion views.")
   parser.add_argument("--source", type=Path, required=True)
   parser.add_argument("--motion", type=Path, required=True)
   parser.add_argument("--output", type=Path, required=True)
@@ -154,7 +154,7 @@ def main() -> int:
   parser.add_argument("--height", type=int, default=720)
   parser.add_argument("--camera-azimuth", type=float, default=180.0, help="正面视角的相机方位角（度）")
   parser.add_argument("--camera-distance", type=float, default=1.8)
-  parser.add_argument("--camera-lookat-z", type=float, default=0.8, help="相机注视点高度（米）；Origo 身高约 0.6 米，需相应调低")
+  parser.add_argument("--camera-lookat-z", type=float, default=0.8, help="相机注视点高度（米）；RoboRigo 身高约 0.6 米，需相应调低")
   parser.add_argument("--camera-elevation", type=float, default=-8.0, help="相机俯仰角（度）")
   parser.add_argument("--source-view", choices=("front", "three-quarter"), default="front", help="源骨架投影视角")
   parser.add_argument("--source-view-yaw", type=float, default=None, help="源骨架投影的额外偏航（度）；默认 front=0、three-quarter=30")
@@ -194,7 +194,7 @@ def main() -> int:
   if not frames:
     raise ValueError("录制帧范围为空")
 
-  robot_xml = ROOT / "asset/robot/origo/mjcf/origo.xml"
+  robot_xml = ROOT / "asset/robot/roborigo/mjcf/roborigo.xml"
   model = mujoco.MjModel.from_xml_path(str(robot_xml))
   model.vis.global_.offwidth = args.width // 2
   model.vis.global_.offheight = args.height
@@ -246,7 +246,7 @@ def main() -> int:
       )
       draw = ImageDraw.Draw(robot_image)
       draw.rectangle((0, 0, panel_width, 34), fill=(0, 0, 0))
-      draw.text((12, 10), f"ORIGO (+X FRONT)  frame={frame}  time={frame / fps:.2f}s  fps={fps:.3f}", fill=(255, 242, 80))
+      draw.text((12, 10), f"ROBORIGO (+X FRONT)  frame={frame}  time={frame / fps:.2f}s  fps={fps:.3f}", fill=(255, 242, 80))
       canvas = Image.new("RGB", (panel_width * 2, args.height))
       canvas.paste(source_image, (0, 0))
       canvas.paste(robot_image, (panel_width, 0))

@@ -1,10 +1,10 @@
 # Third-Party Notices
 
-本仓库（`origo-retarget`）的代码、机器人描述与动作数据来自多个来源。
+本仓库（`roborigo-retarget`）的代码、机器人描述与动作数据来自多个来源。
 本文件列出这些来源、许可证与版权声明，以及本仓库对它们所做的修改。
 
 **任何引入或移除第三方代码、数据集、机器人描述的改动，都必须同步更新本文件。**
-同一份清单也登记在 [`../origo/THIRD_PARTY_NOTICES.md`](../origo/THIRD_PARTY_NOTICES.md)（全工作区总表）。
+同一份清单也登记在 [`../roborigo/THIRD_PARTY_NOTICES.md`](../roborigo/THIRD_PARTY_NOTICES.md)（全工作区总表）。
 
 ---
 
@@ -28,14 +28,14 @@
   - `docs/figures/*`（上游 README 使用的插图与预览 GIF）
   - `asset/skeleton/`（SMPL-X 骨架 URDF/MJCF）
 - **本仓库所做的修改**（Apache-2.0 意义上的「声明修改」，此处如实列出）：
-  1. 裁剪：删除除 G1 与 Origo 之外的全部机器人配置（`config/robot/*.yaml`）与资产（`asset/robot/*`）。
-  2. `bash/*.sh` 的 `VIS_ROBOTS` 默认值改为 `g1 origo`，示例注释同步更新。
-  3. `scripts/multi_robot_visualize.py` 的 `--robots` 默认值由硬编码机器人列表改为 `["g1", "origo"]`。
+  1. 裁剪：删除除 G1 与 RoboRigo 之外的全部机器人配置（`config/robot/*.yaml`）与资产（`asset/robot/*`）。
+  2. `bash/*.sh` 的 `VIS_ROBOTS` 默认值改为 `g1 roborigo`，示例注释同步更新。
+  3. `scripts/multi_robot_visualize.py` 的 `--robots` 默认值由硬编码机器人列表改为 `["g1", "roborigo"]`。
   4. `scripts/robot_retarget.py`、`robot_replay.py`、`smpl_replay.py` 的 argparse 默认配置路径
-     与 docstring 示例由 `h2.yaml` / `t800.yaml` / `agibot_x2.yaml` / `DR02.yaml` 改为 `origo.yaml`。
+     与 docstring 示例由 `h2.yaml` / `t800.yaml` / `agibot_x2.yaml` / `DR02.yaml` 改为 `roborigo.yaml`。
   5. 每个迁移文件头部新增溯源头注释。
   6. 上游 `setup.py` 改写为本仓库的 `pyproject.toml`。
-  7. 新增 `config/robot/origo.yaml`（草稿）与 `asset/robot/origo/`，均非上游内容。
+  7. 新增 `config/robot/roborigo.yaml`（草稿）与 `asset/robot/roborigo/`，均非上游内容。
   8. 修正 `bash/retarget_from_robot.sh` 中「Step 1 跑 smpl_replay」的注释笔误（实际调用 `robot_replay.py`）。
   9. 修正 `scripts/smpl_replay.py::scale_keypoint_frame_displacements`：根节点首帧锚点的高度改为
      按 `displacement_scale` 缩放（原先只缩放逐帧增量、保留源侧绝对高度），水平锚点不变。
@@ -43,10 +43,10 @@
   10. `scripts/smpl_replay.py` 新增 `load_derived_body_centers_config` 与
       `resolve_target_body_position`，使 `compute_robot_link_lengths` 支持目标侧的派生参考点
       （两个 body 的中点，与源侧既有的 `DERIVED_BODY_CENTERS` 同一概念）；配置缺省时行为不变。
-  11. 新增 `tool/render_compare.py`（Origo 自行编写，非上游内容）：把多个目标机器人的重定向结果
+  11. 新增 `tool/render_compare.py`（RoboRigo 自行编写，非上游内容）：把多个目标机器人的重定向结果
       并排离屏渲染成 MP4 / 抽帧拼图，供人工校验；上游仅有 `scripts/multi_robot_visualize.py`
       的交互式窗口版本。
-  12. 新增 `tool/motion_metrics.py`（Origo 自行编写，非上游内容）：逐帧 `mj_forward` 统计足底
+  12. 新增 `tool/motion_metrics.py`（RoboRigo 自行编写，非上游内容）：逐帧 `mj_forward` 统计足底
       最低点、接触相足底高度、`ik_match_table` 各条目的位置 / 姿态残差、关节越限与 NaN。
   13. `scripts/smpl_replay.py` 新增 `load_contact_points_config` 与
       `compute_contact_point_offset_in_anchor_frame`；`append_robot_foot_keypoints` 与
@@ -56,31 +56,31 @@
   14. `scripts/robot_retarget.py::setup_contact_targets` 由「`contact_links` 与源接触名等长、
       逐一配对」改为**按目标 body 分组**：多个源接触名可指向同一个 body，每个 body 只建一个
       `FrameTask`，接触状态取各接触名的逻辑或；单接触名单 body 的情形与上游完全等价。
-  15. `config/robot/origo.yaml` 新增 `contact_points` 段，并按其实际效果重标定
+  15. `config/robot/roborigo.yaml` 新增 `contact_points` 段，并按其实际效果重标定
       `ik_match_table` 的髋 / 踝位置权重（30 -> 60）与 `joints_limit_offset_degrees` 的
       肘关节抬升（[20, 0] -> [0, 0]）。
-  16. 新增 `docs/contact-points-zh.md`（Origo 自行编写，非上游内容）：记录上述接触点设计与实测。
+  16. 新增 `docs/contact-points-zh.md`（RoboRigo 自行编写，非上游内容）：记录上述接触点设计与实测。
   17. `scripts/smpl_replay.py` 统一骨架分支新增 `compute_unified_forward` 与
       `resolve_unified_contact_positions`：合成 toe 由骨盆横向轴推导的身体前向生成，
       足端接触点改用世界系足底偏移，不再复用 SMPL 的局部偏移。
-  18. `config/robot/origo.yaml` 新增 `virtual_frames`；`scripts/smpl_replay.py` 的
+  18. `config/robot/roborigo.yaml` 新增 `virtual_frames`；`scripts/smpl_replay.py` 的
       `resolve_target_body_position` / `compute_robot_link_lengths` 与
       `scripts/robot_retarget.py` 支持把虚拟参考点在运行期作为 MuJoCo site 加入内存模型。
-      `asset/robot/origo/mjcf/origo.xml` 因此不再私加 `forearm_tip` body，与
-      `origo-description` 保持逐字节一致。
+      `asset/robot/roborigo/mjcf/roborigo.xml` 因此不再私加 `forearm_tip` body，与
+      `roborigo-description` 保持逐字节一致。
   19. `scripts/robot_retarget.py` 新增 `posture_cost` / `posture_cost_by_source`
       （按关节名子串分组的姿态正则，可按源类型启用）、`ik_step_size` / `ik_max_iter` /
       `ik_convergence_threshold`，以及接触感知的 `ground_clearance_contact_aware` /
       `ground_clearance_max_drop_m`。
-  20. 新增 `src/origo_retarget/config.py`（配置结构校验）、`scripts/check_regression.py`
-      （质量门禁）；`src/origo_retarget/pipeline.py` 增加源文件 / 配置 / 模型 SHA-256 与
-      `origo-description` commit 记录。
-  21. `scripts/smpl_replay.py` 与 `src/origo_retarget/pipeline.py` 增加
+  20. 新增 `src/roborigo_retarget/config.py`（配置结构校验）、`scripts/check_regression.py`
+      （质量门禁）；`src/roborigo_retarget/pipeline.py` 增加源文件 / 配置 / 模型 SHA-256 与
+      `roborigo-description` commit 记录。
+  21. `scripts/smpl_replay.py` 与 `src/roborigo_retarget/pipeline.py` 增加
       `--auto-calibration / --no-auto-calibration`；`--start-frame / --end-frame / --stride`
       现在裁剪关键点与 CSV，并按 stride 折算导出帧率。
-  22. `tool/motion_metrics.py` 增加关键点肘内角与 Origo 可达范围对比（`arm_reach_*`）；
+  22. `tool/motion_metrics.py` 增加关键点肘内角与 RoboRigo 可达范围对比（`arm_reach_*`）；
       `scripts/record_retarget_diagnostic.py` 增加 3/4 视角、相机高度与逐帧接触状态显示。
-  23. `config/robot/origo.yaml` 的膝关节限位补偿改为按侧配置
+  23. `config/robot/roborigo.yaml` 的膝关节限位补偿改为按侧配置
       （`left_knee_joint [10, 0]` / `right_knee_joint [0, -10]`），避免右侧镜像关节在
       抬 lower bound 时仍停在伸直奇异位。
   24. `scripts/smpl_replay.py::append_robot_foot_keypoints` 增加 `world_contact_offsets`；
@@ -107,8 +107,8 @@
 ### DroidUpE1_mjlab E1 AMP 动作数据
 
 - **来源项目**：<https://github.com/Anwei-Saw/DroidUpE1_mjlab>
-- **位置**：迁移输入目录由 `tools/migrate_e1_to_origo.py` 的 `--source-dir` 参数指定；本仓库不复制源数据。
-- **用途**：作为 E1 源机器人动作输入，使用本仓库的 Origo 重定向算法转换为 `origo-rl-mjlab` 的 AMP 动作资产。
+- **位置**：迁移输入目录由 `tools/migrate_e1_to_roborigo.py` 的 `--source-dir` 参数指定；本仓库不复制源数据。
+- **用途**：作为 E1 源机器人动作输入，使用本仓库的 RoboRigo 重定向算法转换为 `roborigo-rl-mjlab` 的 AMP 动作资产。
 - **致谢**：感谢 DroidUpE1_mjlab 项目作者公开数据集、训练框架及相关实现。
 - **许可证**：以来源项目及其所包含数据的实际许可证和使用条款为准。使用、修改或再分发前应核对来源项目当前条款；本仓库不对来源项目的许可范围作额外解释。
 
@@ -158,16 +158,16 @@
   **使用前请以实际取得该资产的官方仓库条款为准**
 - **用途**：作为 LAFAN1 / BONES-SEED 动作的源机器人，同时也可作为重定向的目标机器人之一。
 
-### Origo（本项目的目标机器人）
+### RoboRigo（本项目的目标机器人）
 
-- **位置**：`asset/robot/origo/`
-- **来源**：自有资产，来自 Zeroth 内部的 `origo_body_trainable_fullbody_v1` 训练化资产包
+- **位置**：`asset/robot/roborigo/`
+- **来源**：自有资产，来自 Zeroth 内部的 `roborigo_body_trainable_fullbody_v1` 训练化资产包
   （SolidWorks 导出 → URDF/MJCF/USD 加工，含实测 SI 摩擦与阻尼合同）
-- **许可证**：自有，无第三方授权问题；`asset/robot/origo/asset_manifest.json` 记录了源文件 SHA256
-- **与 `origo-description` 的关系**：机器人描述的权威值是
-  [`../origo-description/assets/origo`](../origo-description/assets/origo)，本目录是自带的资产副本
+- **许可证**：自有，无第三方授权问题；`asset/robot/roborigo/asset_manifest.json` 记录了源文件 SHA256
+- **与 `roborigo-description` 的关系**：机器人描述的权威值是
+  [`../roborigo-description/assets/roborigo`](../roborigo-description/assets/roborigo)，本目录是自带的资产副本
 - **副本说明**：本副本的 URDF、MJCF、USD 与 22 个 STL 已与
-  `origo-description/assets/origo` 逐字节一致；手臂 yaw 限位同步为
+  `roborigo-description/assets/roborigo` 逐字节一致；手臂 yaw 限位同步为
   左 `-1.5708 ~ 0.7854`、右 `-0.7854 ~ 1.5708`。
   `PACKAGE_SHA256SUMS` 在当前 Linux 环境重新生成并通过校验。
 
@@ -191,7 +191,7 @@
 | [NumPy](https://github.com/numpy/numpy) | BSD-3-Clause | Copyright NumPy Developers | 数组计算 |
 
 重定向算法的参考实现另有 [GMR](https://github.com/Yanjieze/GMR)（MIT，Copyright 2025 Yanjieze），
-未内嵌于本仓库，登记在 [`../origo/THIRD_PARTY_NOTICES.md`](../origo/THIRD_PARTY_NOTICES.md)。
+未内嵌于本仓库，登记在 [`../roborigo/THIRD_PARTY_NOTICES.md`](../roborigo/THIRD_PARTY_NOTICES.md)。
 
 ---
 

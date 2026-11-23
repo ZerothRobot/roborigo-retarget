@@ -10,8 +10,8 @@ import unittest
 
 import numpy as np
 
-from origo_retarget.motion import discover_sources, validate_source
-from origo_retarget.preview import build_payload, build_source_preview_payload
+from roborigo_retarget.motion import discover_sources, validate_source
+from roborigo_retarget.preview import build_payload, build_source_preview_payload
 
 
 JOINTS = '''joints:
@@ -32,15 +32,15 @@ initial_state:
 
 class MotionPreviewTest(unittest.TestCase):
   def _workspace(self, root: Path) -> Path:
-    (root / "origo-description/config").mkdir(parents=True)
-    (root / "origo-description/config/joints.yaml").write_text(JOINTS, encoding="utf-8")
-    (root / "origo-retarget/output_data/robot_motion").mkdir(parents=True)
+    (root / "roborigo-description/config").mkdir(parents=True)
+    (root / "roborigo-description/config/joints.yaml").write_text(JOINTS, encoding="utf-8")
+    (root / "roborigo-retarget/output_data/robot_motion").mkdir(parents=True)
     return root
 
   def test_discover_sources_lists_csv_and_npz(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       workspace = Path(directory)
-      dataset = workspace / "origo-retarget/dataset/robot"
+      dataset = workspace / "roborigo-retarget/dataset/robot"
       dataset.mkdir(parents=True)
       (dataset / "walk.csv").write_text("0,0,0,0,0,0,1,0\n", encoding="utf-8")
       (dataset / "run.npz").write_bytes(b"")
@@ -89,7 +89,7 @@ class MotionPreviewTest(unittest.TestCase):
   def test_smplx_model_is_rejected_as_motion(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       workspace = self._workspace(Path(directory))
-      model = workspace / "origo-retarget/asset/smplx/SMPLX_NEUTRAL.npz"
+      model = workspace / "roborigo-retarget/asset/smplx/SMPLX_NEUTRAL.npz"
       model.parent.mkdir(parents=True)
       import zipfile
       with zipfile.ZipFile(model, "w") as archive:
@@ -113,7 +113,7 @@ class MotionPreviewTest(unittest.TestCase):
   def test_source_preview_pairs_human_tracks_with_static_robot_frames(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       workspace = self._workspace(Path(directory))
-      keypoints = workspace / "origo-retarget/output_data/keypoints/origo/source_keypoints.pkl"
+      keypoints = workspace / "roborigo-retarget/output_data/keypoints/roborigo/source_keypoints.pkl"
       keypoints.parent.mkdir(parents=True, exist_ok=True)
       positions = np.zeros((5, 3, 3), dtype=np.float32)
       positions[:, 0, 2] = 0.4
@@ -123,7 +123,7 @@ class MotionPreviewTest(unittest.TestCase):
       with keypoints.open("wb") as file:
         pickle.dump({"keypoint_names": ["hips_mean", "left_arm", "right_arm"], "positions": positions, "contact_names": ["left_foot"], "contact_states": np.zeros((5, 1), dtype=bool)}, file)
       payload = build_source_preview_payload(workspace, keypoints, max_frames=3)
-      self.assertEqual(payload["kind"], "origo_human_source_preview")
+      self.assertEqual(payload["kind"], "roborigo_human_source_preview")
       self.assertEqual(payload["frame_count"], 5)
       self.assertEqual(payload["sampled_count"], 3)
       self.assertEqual(payload["frames"][-1]["index"], 4)
@@ -134,7 +134,7 @@ class MotionPreviewTest(unittest.TestCase):
   def test_payload_reports_nan_and_limit_frames(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       workspace = self._workspace(Path(directory))
-      motion = workspace / "origo-retarget/output_data/robot_motion/walk_origo.csv"
+      motion = workspace / "roborigo-retarget/output_data/robot_motion/walk_roborigo.csv"
       motion.write_text(
         "0,0,0.3,0,0,0,1,0,0\n"
         "0,0,0.3,0,0,0,1,0,2.5\n"
@@ -153,7 +153,7 @@ class MotionPreviewTest(unittest.TestCase):
   def test_payload_downsample_keeps_last_frame(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       workspace = self._workspace(Path(directory))
-      motion = workspace / "origo-retarget/output_data/robot_motion/walk_origo.csv"
+      motion = workspace / "roborigo-retarget/output_data/robot_motion/walk_roborigo.csv"
       rows = [f"0,0,0.3,0,0,0,1,0,{index / 10}\n" for index in range(101)]
       motion.write_text("".join(rows), encoding="utf-8")
       payload = build_payload(workspace, motion, fps=30, max_frames=10)
@@ -164,7 +164,7 @@ class MotionPreviewTest(unittest.TestCase):
   def test_payload_full_frames_when_max_zero(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       workspace = self._workspace(Path(directory))
-      motion = workspace / "origo-retarget/output_data/robot_motion/walk_origo.csv"
+      motion = workspace / "roborigo-retarget/output_data/robot_motion/walk_roborigo.csv"
       rows = [f"0,0,0.3,0,0,0,1,0,{index / 10}\n" for index in range(101)]
       motion.write_text("".join(rows), encoding="utf-8")
       payload = build_payload(workspace, motion, fps=30, max_frames=0)
@@ -175,10 +175,10 @@ class MotionPreviewTest(unittest.TestCase):
   def test_metrics_selects_matching_robot(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       workspace = self._workspace(Path(directory))
-      motion = workspace / "origo-retarget/output_data/robot_motion/walk_origo.csv"
+      motion = workspace / "roborigo-retarget/output_data/robot_motion/walk_roborigo.csv"
       motion.write_text("0,0,0.3,0,0,0,1,0,0\n", encoding="utf-8")
       metrics = Path(directory) / "metrics.json"
-      metrics.write_text(json.dumps([{"robot": "g1", "value": 1}, {"robot": "origo", "value": 2}]), encoding="utf-8")
+      metrics.write_text(json.dumps([{"robot": "g1", "value": 1}, {"robot": "roborigo", "value": 2}]), encoding="utf-8")
       payload = build_payload(workspace, motion, fps=30, metrics_path=metrics)
       self.assertEqual(payload["metrics"]["value"], 2)
 

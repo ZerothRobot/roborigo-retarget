@@ -21,7 +21,7 @@ Usage:
 	# Specify source/target configs and motion file
 	python scripts/robot_replay.py \
 		--source-robot-config config/robot/g1.yaml \
-		--target-robot-config config/robot/origo.yaml \
+		--target-robot-config config/robot/roborigo.yaml \
 		--motion-file dataset/lafan1_g1/dance1_subject1.csv \
 		--fps 30
 """
@@ -91,7 +91,7 @@ SOURCE_SEMANTIC_LINKS = {
 }
 
 DEFAULT_SOURCE_ROBOT_CONFIG_PATH = Path("config/robot/g1.yaml")
-DEFAULT_TARGET_ROBOT_CONFIG_PATH = Path("config/robot/origo.yaml")
+DEFAULT_TARGET_ROBOT_CONFIG_PATH = Path("config/robot/roborigo.yaml")
 DEFAULT_MOTION_FILE = Path("output_data/robot_motion/bones_g1/body_check_001__A548_M.csv")
 DEFAULT_OUTPUT_DIR = Path("output_data/keypoints")
 
@@ -462,7 +462,7 @@ def append_target_contact_keypoints(
 		anchor_quaternions = keypoint_quaternions[:, anchor_idx, :]
 		anchor_raw_quat = anchor_raw_quaternions[:, anchor_idx, :]
 
-		# contact_points 优先：接触点允许直接挂在锚点 body 上（Origo 的足底即踝体上的一点）
+		# contact_points 优先：接触点允许直接挂在锚点 body 上（RoboRigo 的足底即踝体上的一点）
 		if contact_name in contact_points:
 			target_body_name, target_local_offset = contact_points[contact_name]
 			local_offset = compute_contact_point_offset_in_anchor_frame(

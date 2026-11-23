@@ -5,7 +5,7 @@
 
 用法：
     python scripts/retarget_task.py --source motion.csv --source-type robot \
-      --source-robot g1 --target-robot origo --report /tmp/report.json
+      --source-robot g1 --target-robot roborigo --report /tmp/report.json
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from origo_retarget.pipeline import main
+from roborigo_retarget.pipeline import main
 
 if __name__ == "__main__":
   raise SystemExit(main())

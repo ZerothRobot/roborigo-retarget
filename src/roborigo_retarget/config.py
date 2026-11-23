@@ -12,7 +12,7 @@ from typing import Any
 
 import yaml
 
-# 现有 g1 / e1_source / origo 配置的并集。新增顶层字段必须先登记在这里。
+# 现有 g1 / e1_source / roborigo 配置的并集。新增顶层字段必须先登记在这里。
 KNOWN_ROBOT_CONFIG_KEYS = {
     "robot_xml_path",
     "verbose",

@@ -2,7 +2,7 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    使用 origo-retarget 将 PartyMimic G1 NPZ 动作转换为 RoboRigo NPZ 轨迹。
+    使用 roborigo-retarget 将 PartyMimic G1 NPZ 动作转换为 RoboRigo NPZ 轨迹。
     逐片段执行 G1 关键点回放、RoboRigo IK、关节限位检查和 PartyMimic 格式导出。
 
 用法：
@@ -295,7 +295,7 @@ def main() -> None:
     manifest_path = output_dir / "manifest.json"
     manifest_path.write_text(json.dumps({
         "robot": "roborigo",
-        "dataset": "PartyMimic G1 motions retargeted with origo-retarget",
+        "dataset": "PartyMimic G1 motions retargeted with roborigo-retarget",
         "fps_by_motion": True,
         "joint_names": list(target_names),
         "source_dir": str(source_dir),

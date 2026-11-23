@@ -2,12 +2,12 @@
 """
 内容：
     以受控、可复现的方式编排动作导入、关键点生成、IK 重定向、指标和报告。
-    人体 BVH / GLB 由本仓库内的解析器规范化，再复用 Origo 关键点与 IK 流程。
+    人体 BVH / GLB 由本仓库内的解析器规范化，再复用 RoboRigo 关键点与 IK 流程。
 
 用法：
-    python scripts/retarget_task.py --retarget-root /path/to/origo-retarget \
+    python scripts/retarget_task.py --retarget-root /path/to/roborigo-retarget \
       --source /path/to/g1.csv --source-type robot --source-robot g1 \
-      --target-robot origo --report /path/to/report.json
+      --target-robot roborigo --report /path/to/report.json
 """
 
 from __future__ import annotations
@@ -70,7 +70,7 @@ def _find_python(root: Path, explicit: str | None) -> Path | None:
   candidates = [
     root / ".venv/bin/python",
     Path.home() / "miniconda3/envs/edu3_retarget/bin/python",
-    Path.home() / "miniconda3/envs/origo_retarget/bin/python",
+    Path.home() / "miniconda3/envs/roborigo_retarget/bin/python",
   ]
   for candidate in candidates:
     if candidate.is_file():
@@ -125,12 +125,12 @@ def _add_replay_range(command: list[str], args: argparse.Namespace) -> None:
 
 
 def main() -> int:
-  parser = argparse.ArgumentParser(description="Run the Origo retarget pipeline headlessly.")
+  parser = argparse.ArgumentParser(description="Run the RoboRigo retarget pipeline headlessly.")
   parser.add_argument("--retarget-root", type=Path, default=Path(__file__).resolve().parents[2])
   parser.add_argument("--source", type=Path, required=True)
   parser.add_argument("--source-type", choices=("robot", "smplx", "bvh", "glb"), required=True)
   parser.add_argument("--source-robot", default="g1")
-  parser.add_argument("--target-robot", default="origo")
+  parser.add_argument("--target-robot", default="roborigo")
   parser.add_argument("--name", default=None)
   parser.add_argument("--prepare-only", action="store_true", help="只生成重定向关键点，用于源动作预览")
   parser.add_argument("--fps", type=float, default=None)
@@ -150,7 +150,7 @@ def main() -> int:
   report_path.parent.mkdir(parents=True, exist_ok=True)
   report: dict[str, Any] = {
     "schema_version": "1.0",
-    "kind": "origo_retarget_task",
+    "kind": "roborigo_retarget_task",
     "created_at": _now(),
     "status": "running",
     "retarget_root": str(root),
@@ -161,7 +161,7 @@ def main() -> int:
     "target_robot": args.target_robot,
     "stages": [],
     "git_commit": _git_commit(root),
-    "origo_description_commit": _git_commit(root.parent / "origo-description"),
+    "roborigo_description_commit": _git_commit(root.parent / "roborigo-description"),
     "source_sha256": _sha256(source),
   }
 
@@ -188,7 +188,7 @@ def main() -> int:
     return fail("GLB 路线需要带骨架动画的 .glb 或 .gltf 文件")
   python = _find_python(root, args.python)
   if python is None:
-    return fail("未找到重定向环境解释器；请安装 origo-retarget/.venv 或设置 --python")
+    return fail("未找到重定向环境解释器；请安装 roborigo-retarget/.venv 或设置 --python")
   report["python"] = str(python)
 
   source_config = root / "config/robot" / f"{args.source_robot}.yaml"
@@ -290,10 +290,10 @@ def main() -> int:
     report["source_unit"] = source_unit
     report["unit_detection"] = conversion["unit"]
     report["converted_source"] = conversion["output"]
-    report["conversion"] = {"frame_count": conversion["frame_count"], "fps": conversion["fps"], "implementation": "origo_retarget.importers"}
+    report["conversion"] = {"frame_count": conversion["frame_count"], "fps": conversion["fps"], "implementation": "roborigo_retarget.importers"}
     report["stages"].append({
       "name": "convert",
-      "command": ["origo_retarget.importers", str(source), "--unit", source_unit],
+      "command": ["roborigo_retarget.importers", str(source), "--unit", source_unit],
       "returncode": 0,
       "stdout": f"Native conversion generated {conversion['frame_count']} frames at {conversion['fps']:.6g} FPS.",
       "stderr": "",

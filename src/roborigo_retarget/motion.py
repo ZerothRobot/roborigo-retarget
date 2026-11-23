@@ -16,11 +16,11 @@ import zipfile
 from pathlib import Path
 from typing import Any
 
-IGNORED = {".git", ".venv", "node_modules", "__pycache__", "dist", "build", ".origo-workflow"}
+IGNORED = {".git", ".venv", "node_modules", "__pycache__", "dist", "build", ".roborigo-workflow"}
 
 
 def read_joint_specs(workspace: Path) -> list[dict[str, Any]]:
-  path = workspace / "origo-description/config/joints.yaml"
+  path = workspace / "roborigo-description/config/joints.yaml"
   text = path.read_text(encoding="utf-8")
   blocks = re.findall(r"^\s*- name:\s*([^#\n]+)(.*?)(?=^\s*- name:|^\s*initial_state:|\Z)", text, re.MULTILINE | re.DOTALL)
   specs = []
@@ -44,17 +44,17 @@ def joint_names(workspace: Path) -> list[str]:
 
 
 def robot_names(workspace: Path) -> list[str]:
-  names = {"origo", "g1"}
-  config_root = workspace / "origo-retarget/config/robot"
+  names = {"roborigo", "g1"}
+  config_root = workspace / "roborigo-retarget/config/robot"
   if config_root.is_dir():
     names.update(path.stem for path in config_root.glob("*.yaml"))
-  keypoint_root = workspace / "origo-retarget/output_data/keypoints"
+  keypoint_root = workspace / "roborigo-retarget/output_data/keypoints"
   if keypoint_root.is_dir():
     names.update(path.name for path in keypoint_root.iterdir() if path.is_dir())
-  asset_root = workspace / "origo-retarget/asset/robot"
+  asset_root = workspace / "roborigo-retarget/asset/robot"
   if asset_root.is_dir():
     names.update(path.name.replace("_description", "") for path in asset_root.iterdir() if path.is_dir())
-  return sorted((name for name in names if name), key=lambda name: (0 if name == "origo" else 1 if name == "g1" else 2, name))
+  return sorted((name for name in names if name), key=lambda name: (0 if name == "roborigo" else 1 if name == "g1" else 2, name))
 
 
 def guess_robot(path: Path, robots: list[str]) -> str:
@@ -199,7 +199,7 @@ def validate_source(path: Path, source_type: str, workspace: Path | None = None)
   if path.suffix.lower() != ".npz":
     result["reason"] = "SMPL 系或统一骨架动作需要 .npz 文件"
     return result
-  if workspace is not None and path.is_relative_to((workspace / "origo-retarget/asset/smplx").resolve()):
+  if workspace is not None and path.is_relative_to((workspace / "roborigo-retarget/asset/smplx").resolve()):
     result["reason"] = "这是 SMPL 系人体模型文件，不是动作序列；请选择动作 NPZ"
     return result
   try:
@@ -239,7 +239,7 @@ def discover_sources(workspace: Path, value: str | None = None) -> dict[str, Any
     base = Path(value).expanduser()
     base = (workspace / base).resolve() if not base.is_absolute() else base.resolve()
   else:
-    base = workspace / "origo-retarget/dataset"
+    base = workspace / "roborigo-retarget/dataset"
   if not base.exists():
     raise ValueError(f"源目录不存在：{base}")
   files = []

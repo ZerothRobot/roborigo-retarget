@@ -3,9 +3,9 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "origo-retarget"
+name = "roborigo-retarget"
 version = "0.1.0"
-description = "Motion retargeting pipeline from SMPL-X / source-robot motion to Origo humanoid joint trajectories."
+description = "Motion retargeting pipeline from SMPL-X / source-robot motion to RoboRigo humanoid joint trajectories."
 readme = "README.md"
 requires-python = ">=3.10"
 classifiers = [
@@ -43,7 +43,7 @@ preview = [
 Upstream = "https://github.com/ccrpRepo/robot_retargeter"
 
 [tool.setuptools]
-# 重定向算法仍以 scripts/ 运行；origo_retarget 只承载可复用的动作、
+# 重定向算法仍以 scripts/ 运行；roborigo_retarget 只承载可复用的动作、
 # 预览和流水线编排逻辑，供工作流和其他调用方使用。
 package-dir = {"" = "src"}
-packages = ["origo_retarget"]
+packages = ["roborigo_retarget"]

@@ -16,7 +16,7 @@ After loading CSV files, quaternions must be converted from xyzw to wxyz.
 Usage example:
     python scripts/multi_robot_visualize.py \
         --motion body_check_001__A548_M_from_g1 \
-        --robots g1 origo \
+        --robots g1 roborigo \
         --source_fps 120 \
         --render_fps 30
 """
@@ -205,7 +205,7 @@ def main() -> None:
     parser.add_argument(
         "--robots",
         nargs="+",
-        default=["g1", "origo"],
+        default=["g1", "roborigo"],
         choices=available_robots(),
         help="List of robot names to visualize, choices: " + ", ".join(available_robots()),
     )

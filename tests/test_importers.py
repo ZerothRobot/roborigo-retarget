@@ -10,7 +10,7 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
-from origo_retarget.importers import _bvh_to_arrays, import_motion_to_npz, infer_bvh_source_unit
+from roborigo_retarget.importers import _bvh_to_arrays, import_motion_to_npz, infer_bvh_source_unit
 
 
 class NativeImporterTest(unittest.TestCase):

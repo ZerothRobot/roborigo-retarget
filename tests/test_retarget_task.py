@@ -2,7 +2,7 @@
 """无头重定向任务编排测试。"""
 
 from pathlib import Path
-from origo_retarget.pipeline import infer_bvh_source_unit
+from roborigo_retarget.pipeline import infer_bvh_source_unit
 import json
 import os
 import pickle
@@ -83,9 +83,9 @@ class RetargetTaskTest(unittest.TestCase):
 
   def test_mirrored_knee_limits_are_offset_per_side(self) -> None:
     root = Path(__file__).resolve().parents[1]
-    config = yaml.safe_load((root / "config/robot/origo.yaml").read_text(encoding="utf-8"))
+    config = yaml.safe_load((root / "config/robot/roborigo.yaml").read_text(encoding="utf-8"))
     retarget = RobotRetarget.__new__(RobotRetarget)
-    retarget.model = mujoco.MjModel.from_xml_path(str(root / "asset/robot/origo/mjcf/origo.xml"))
+    retarget.model = mujoco.MjModel.from_xml_path(str(root / "asset/robot/roborigo/mjcf/roborigo.xml"))
     retarget.joints_limit_offset_degrees = config["joints_limit_offset_degrees"]
     retarget.verbose = False
     retarget._apply_joints_limit_offset()
@@ -101,10 +101,10 @@ class RetargetTaskTest(unittest.TestCase):
     self.assertAlmostEqual(right_lower, -1.2217, places=4)
     self.assertAlmostEqual(right_upper, -0.1745, places=4)
 
-  def test_origo_forearm_tip_is_a_virtual_position_target(self) -> None:
+  def test_roborigo_forearm_tip_is_a_virtual_position_target(self) -> None:
     root = Path(__file__).resolve().parents[1]
-    config_path = root / "config/robot/origo.yaml"
-    mjcf_path = root / "asset/robot/origo/mjcf/origo.xml"
+    config_path = root / "config/robot/roborigo.yaml"
+    mjcf_path = root / "asset/robot/roborigo/mjcf/roborigo.xml"
     config = yaml.safe_load(config_path.read_text(encoding="utf-8"))
     model = mujoco.MjModel.from_xml_path(str(mjcf_path))
     virtual_frames = load_virtual_frames_config(config_path)
@@ -121,12 +121,12 @@ class RetargetTaskTest(unittest.TestCase):
       self.assertEqual(config["ik_match_table"][f"{side}_fore_arm"], [tip_name, 60, 0])
       self.assertAlmostEqual(lengths[f"{side}_fore_arm"], 0.167168, places=6)
 
-  def test_origo_elbow_zero_pose_is_not_g1_zero_pose(self) -> None:
+  def test_roborigo_elbow_zero_pose_is_not_g1_zero_pose(self) -> None:
     root = Path(__file__).resolve().parents[1]
-    virtual_frames = load_virtual_frames_config(root / "config/robot/origo.yaml")
+    virtual_frames = load_virtual_frames_config(root / "config/robot/roborigo.yaml")
     models = {
       "g1": (root / "asset/robot/g1_description/mjcf/g1.xml", "shoulder_roll_link", "elbow_link", "wrist_yaw_link"),
-      "origo": (root / "asset/robot/origo/mjcf/origo.xml", "arm_roll_link", "elbow_pitch_link", None),
+      "roborigo": (root / "asset/robot/roborigo/mjcf/roborigo.xml", "arm_roll_link", "elbow_pitch_link", None),
     }
     included_angles = {}
 
@@ -151,8 +151,8 @@ class RetargetTaskTest(unittest.TestCase):
       included_angles[robot] = float(np.mean(segment_angles))
 
     self.assertAlmostEqual(included_angles["g1"], 81.96, delta=1.0)
-    self.assertAlmostEqual(included_angles["origo"], 9.57, delta=1.0)
-    self.assertGreater(included_angles["g1"] - included_angles["origo"], 70.0)
+    self.assertAlmostEqual(included_angles["roborigo"], 9.57, delta=1.0)
+    self.assertGreater(included_angles["g1"] - included_angles["roborigo"], 70.0)
 
   def test_root_heading_analysis_detects_a_180_degree_mismatch(self) -> None:
     positions = np.zeros((3, 3, 3), dtype=np.float64)
@@ -175,7 +175,7 @@ class RetargetTaskTest(unittest.TestCase):
 
   def test_arm_limit_analysis_reports_unreachable_source_bend(self) -> None:
     root = Path(__file__).resolve().parents[1]
-    model = mujoco.MjModel.from_xml_path(str(root / "asset/robot/origo/mjcf/origo.xml"))
+    model = mujoco.MjModel.from_xml_path(str(root / "asset/robot/roborigo/mjcf/roborigo.xml"))
     source_names = ["LeftArm", "LeftForeArm", "LeftHand", "RightArm", "RightForeArm", "RightHand"]
     positions = np.zeros((4, len(source_names), 3), dtype=np.float64)
     for frame in range(len(positions)):
@@ -186,7 +186,7 @@ class RetargetTaskTest(unittest.TestCase):
         if side == "right":
           positions[frame, offset + 1:offset + 3, 1] *= -1.0
     robot_motion = np.tile(model.qpos0, (len(positions), 1))
-    virtual_frames = load_virtual_frames_config(root / "config/robot/origo.yaml")
+    virtual_frames = load_virtual_frames_config(root / "config/robot/roborigo.yaml")
 
     result = analyze_arm_limit_reachability(source_names, positions, robot_motion, model, virtual_frames)
 
@@ -197,20 +197,20 @@ class RetargetTaskTest(unittest.TestCase):
   def test_runner_executes_replay_retarget_metrics_and_writes_report(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       root = Path(directory)
-      retarget = root / "origo-retarget"
+      retarget = root / "roborigo-retarget"
       (retarget / ".venv/bin").mkdir(parents=True)
       os.symlink(sys.executable, retarget / ".venv/bin/python")
       (retarget / "config/robot").mkdir(parents=True)
       (retarget / "config/skeleton").mkdir(parents=True)
-      (retarget / "asset/robot/origo/mjcf").mkdir(parents=True)
-      (retarget / "asset/robot/origo/mjcf/origo.xml").write_text("<mujoco model=\"origo\"/>", encoding="utf-8")
+      (retarget / "asset/robot/roborigo/mjcf").mkdir(parents=True)
+      (retarget / "asset/robot/roborigo/mjcf/roborigo.xml").write_text("<mujoco model=\"roborigo\"/>", encoding="utf-8")
       (retarget / "config/robot/g1.yaml").write_text(
-        'robot_xml_path: "asset/robot/origo/mjcf/origo.xml"\n'
+        'robot_xml_path: "asset/robot/roborigo/mjcf/roborigo.xml"\n'
         "robot_links: {left_hip: [base_link, left_thigh_roll_link]}\n",
         encoding="utf-8",
       )
-      (retarget / "config/robot/origo.yaml").write_text(
-        'robot_xml_path: "asset/robot/origo/mjcf/origo.xml"\n'
+      (retarget / "config/robot/roborigo.yaml").write_text(
+        'robot_xml_path: "asset/robot/roborigo/mjcf/roborigo.xml"\n'
         "robot_links: {left_hip: [base_link, left_thigh_roll_link]}\n"
         "ik_match_table: {hips_mean: [base_link, 10, 0]}\n",
         encoding="utf-8",
@@ -241,7 +241,7 @@ class RetargetTaskTest(unittest.TestCase):
         parser.add_argument("--posture-profile")
         parser.add_argument("--no-render-debug", action="store_true")
         args = parser.parse_args()
-        output = Path("output_data/robot_motion") / f"{args.keypoints_name}_origo.csv"
+        output = Path("output_data/robot_motion") / f"{args.keypoints_name}_roborigo.csv"
         output.parent.mkdir(parents=True, exist_ok=True)
         output.write_text("0,0,0\\n", encoding="utf-8")
       '''), encoding="utf-8")
@@ -265,8 +265,8 @@ class RetargetTaskTest(unittest.TestCase):
       self.assertEqual(data["status"], "succeeded")
       self.assertEqual([stage["name"] for stage in data["stages"]], ["replay", "retarget", "metrics"])
       self.assertEqual(data["metrics"][0]["nan_frames"], 0)
-      self.assertTrue(data["target_model"].endswith("origo.xml"))
-      self.assertTrue((retarget / "output_data/robot_motion/walk_from_g1_origo.csv").is_file())
+      self.assertTrue(data["target_model"].endswith("roborigo.xml"))
+      self.assertTrue((retarget / "output_data/robot_motion/walk_from_g1_roborigo.csv").is_file())
       preview_report = root / "preview-report.json"
       preview_result = subprocess.run(
         [sys.executable, str(runner), "--retarget-root", str(retarget), "--source", str(source), "--source-type", "robot", "--name", "preview_only", "--prepare-only", "--report", str(preview_report)],

@@ -2,12 +2,12 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    使用当前 Origo 重定向算法，将 E1 AMP 动作转换为 Origo AMP 训练数据。
-    读取 E1 npz，生成中间 CSV，执行关键点重定向和 IK，并输出 Origo npz。
+    使用当前 RoboRigo 重定向算法，将 E1 AMP 动作转换为 RoboRigo AMP 训练数据。
+    读取 E1 npz，生成中间 CSV，执行关键点重定向和 IK，并输出 RoboRigo npz。
     默认按 --fps-in/--fps-out 固定帧率；--use-source-fps 按每个源文件的 fps 处理。
 
 用法：
-    python tools/migrate_e1_to_origo.py --use-source-fps --output-dir <dir>
+    python tools/migrate_e1_to_roborigo.py --use-source-fps --output-dir <dir>
 """
 
 from __future__ import annotations
@@ -27,9 +27,9 @@ import yaml
 REPO_ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_SOURCE_DIR = Path("dataset/e1_amp")
 DEFAULT_E1_XML = Path("asset/robot/e1_description/mjcf/e1.xml")
-DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "origo-rl-mjlab/src/origo_rl_mjlab/assets/motions/origo/amp_omni"
-ORIGO_XML = REPO_ROOT / "asset/robot/origo/mjcf/origo.xml"
-ORIGO_JOINT_NAMES = (
+DEFAULT_OUTPUT_DIR = REPO_ROOT.parent / "roborigo-rl-mjlab/src/roborigo_rl_mjlab/assets/motions/roborigo/amp_omni"
+ROBORIGO_XML = REPO_ROOT / "asset/robot/roborigo/mjcf/roborigo.xml"
+ROBORIGO_JOINT_NAMES = (
     "left_thigh_pitch_joint", "left_thigh_roll_joint", "left_thigh_yaw_joint", "left_knee_joint",
     "left_ankle_pitch_joint", "left_ankle_roll_joint", "right_thigh_pitch_joint", "right_thigh_roll_joint",
     "right_thigh_yaw_joint", "right_knee_joint", "right_ankle_pitch_joint", "right_ankle_roll_joint",
@@ -37,7 +37,7 @@ ORIGO_JOINT_NAMES = (
     "left_elbow_pitch_joint", "right_arm_pitch_joint", "right_arm_roll_joint", "right_arm_yaw_joint",
     "right_elbow_pitch_joint",
 )
-ORIGO_BODY_NAMES = (
+ROBORIGO_BODY_NAMES = (
     "base_link", "left_thigh_roll_link", "left_knee_link", "left_ankle_roll_link", "right_thigh_roll_link",
     "right_knee_link", "right_ankle_roll_link", "torso_link", "left_arm_roll_link", "left_elbow_pitch_link",
     "right_arm_roll_link", "right_elbow_pitch_link",
@@ -45,7 +45,7 @@ ORIGO_BODY_NAMES = (
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Migrate E1 AMP motions to Origo AMP assets.")
+    parser = argparse.ArgumentParser(description="Migrate E1 AMP motions to RoboRigo AMP assets.")
     parser.add_argument("--source-dir", type=Path, default=DEFAULT_SOURCE_DIR, help="E1 AMP 数据目录；默认读取仓库内的 dataset/e1_amp。")
     parser.add_argument("--e1-xml", type=Path, default=DEFAULT_E1_XML)
     parser.add_argument("--output-dir", type=Path, default=DEFAULT_OUTPUT_DIR)
@@ -99,18 +99,18 @@ def run_command(command: list[str], cwd: Path) -> None:
 def csv_to_npz(csv_path: Path, output_path: Path, fps: int) -> None:
     data = np.loadtxt(csv_path, delimiter=",")
     data = data[None, :] if data.ndim == 1 else data
-    if data.shape[1] != 7 + len(ORIGO_JOINT_NAMES):
+    if data.shape[1] != 7 + len(ROBORIGO_JOINT_NAMES):
         raise ValueError(f"{csv_path}: unexpected retarget CSV shape {data.shape}")
     qpos = np.empty_like(data)
     qpos[:, :3] = data[:, :3]
     qpos[:, 3:7] = data[:, [6, 3, 4, 5]]
     qpos[:, 7:] = data[:, 7:]
-    if joint_names(ORIGO_XML) != ORIGO_JOINT_NAMES:
-        raise ValueError("Origo joint order mismatch")
-    model = mujoco.MjModel.from_xml_path(str(ORIGO_XML))
-    body_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name) for name in ORIGO_BODY_NAMES]
+    if joint_names(ROBORIGO_XML) != ROBORIGO_JOINT_NAMES:
+        raise ValueError("RoboRigo joint order mismatch")
+    model = mujoco.MjModel.from_xml_path(str(ROBORIGO_XML))
+    body_ids = [mujoco.mj_name2id(model, mujoco.mjtObj.mjOBJ_BODY, name) for name in ROBORIGO_BODY_NAMES]
     if any(body_id < 0 for body_id in body_ids):
-        raise ValueError("Missing Origo body in MJCF")
+        raise ValueError("Missing RoboRigo body in MJCF")
     body_pos = np.empty((len(qpos), len(body_ids), 3), dtype=np.float32)
     body_quat = np.empty((len(qpos), len(body_ids), 4), dtype=np.float32)
     mj_data = mujoco.MjData(model)
@@ -134,8 +134,8 @@ def csv_to_npz(csv_path: Path, output_path: Path, fps: int) -> None:
         body_ang_vel[-1] = body_ang_vel[-2]
     np.savez_compressed(output_path, fps=np.asarray(fps), joint_pos=joint_pos, joint_vel=joint_vel,
                         body_pos_w=body_pos, body_quat_w=body_quat, body_lin_vel_w=body_lin_vel,
-                        body_ang_vel_w=body_ang_vel, joint_names=np.asarray(ORIGO_JOINT_NAMES),
-                        body_names=np.asarray(ORIGO_BODY_NAMES))
+                        body_ang_vel_w=body_ang_vel, joint_names=np.asarray(ROBORIGO_JOINT_NAMES),
+                        body_names=np.asarray(ROBORIGO_BODY_NAMES))
 
 
 def main() -> None:
@@ -150,10 +150,10 @@ def main() -> None:
         sources = [path for path in sources if path.stem in set(args.motion)]
     if not sources:
         raise FileNotFoundError(f"No E1 npz files found in {source_dir}")
-    with tempfile.TemporaryDirectory(prefix="origo_e1_migration_") as temporary:
+    with tempfile.TemporaryDirectory(prefix="roborigo_e1_migration_") as temporary:
         work = Path(temporary)
         source_config = work / "e1.yaml"
-        target_config = work / "origo.yaml"
+        target_config = work / "roborigo.yaml"
         write_config(REPO_ROOT / "config/robot/e1_source.yaml", source_config, {
             "robot_xml_path": str(e1_xml), "keypoints_path": str(work / "unused_keypoints.pkl")})
         for source in sources:
@@ -166,13 +166,13 @@ def main() -> None:
                 raise ValueError(f"{source.name}: invalid fps in={fps_in} out={fps_out}")
             source_csv = work / f"{work_stem}_e1.csv"
             keypoints = work / f"{work_stem}_keypoints.pkl"
-            write_config(REPO_ROOT / "config/robot/origo.yaml", target_config, {
-                "robot_xml_path": str(ORIGO_XML), "keypoints_path": str(keypoints)})
+            write_config(REPO_ROOT / "config/robot/roborigo.yaml", target_config, {
+                "robot_xml_path": str(ROBORIGO_XML), "keypoints_path": str(keypoints)})
             write_source_csv(source, source_csv, expected_e1_joints)
             print(f"[migrate] {stem}: source_fps={source_fps:g} fps_in={fps_in:g} fps_out={fps_out:g}", flush=True)
             run_command([sys.executable, str(REPO_ROOT / "scripts/robot_replay.py"), "--no-viewer", "--motion-file", str(source_csv), "--source-robot-config", str(source_config), "--target-robot-config", str(target_config), "--fps", f"{fps_in:g}", "--output-path", str(keypoints)], REPO_ROOT)
             run_command([sys.executable, str(REPO_ROOT / "scripts/robot_retarget.py"), "--config", str(target_config), "--no-render-debug"], REPO_ROOT)
-            generated = REPO_ROOT / "output_data/robot_motion" / f"{work_stem}_origo.csv"
+            generated = REPO_ROOT / "output_data/robot_motion" / f"{work_stem}_roborigo.csv"
             if not generated.exists():
                 raise FileNotFoundError(f"Retarget output not found: {generated}")
             csv_to_npz(generated, output_dir / f"{stem}.npz", fps_out)

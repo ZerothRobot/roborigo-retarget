@@ -12,13 +12,13 @@ as a CSV under output_data/robot_motion.
 
 Usage:
     # Run with a specific robot config from terminal
-    python scripts/robot_retarget.py --config config/robot/origo.yaml
+    python scripts/robot_retarget.py --config config/robot/roborigo.yaml
 
     # Override render_debug from terminal (highest priority)
-    python scripts/robot_retarget.py --config config/robot/origo.yaml --render-debug
+    python scripts/robot_retarget.py --config config/robot/roborigo.yaml --render-debug
 
     # Override keypoints_path from terminal by motion stem only
-    python scripts/robot_retarget.py --config config/robot/origo.yaml --keypoints-name body_check_001__A548_M_from_g1
+    python scripts/robot_retarget.py --config config/robot/roborigo.yaml --keypoints-name body_check_001__A548_M_from_g1
 """
 
 import argparse
@@ -35,8 +35,8 @@ import os
 import glfw
 from tqdm import tqdm
 from scipy.spatial.transform import Rotation as Rot
-from origo_retarget.collision import build_collision_avoidance_limits
-from origo_retarget.temporal import FrameFreeJointStepLimit, FrameJointStepLimit
+from roborigo_retarget.collision import build_collision_avoidance_limits
+from roborigo_retarget.temporal import FrameFreeJointStepLimit, FrameJointStepLimit
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 
@@ -51,8 +51,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--config",
         type=str,
-        default=os.path.join("config", "robot", "origo.yaml"),
-        help="Robot YAML config path (default: config/robot/origo.yaml)",
+        default=os.path.join("config", "robot", "roborigo.yaml"),
+        help="Robot YAML config path (default: config/robot/roborigo.yaml)",
     )
     parser.add_argument(
         "--keypoints-name",

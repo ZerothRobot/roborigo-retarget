@@ -7,7 +7,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from origo_retarget.config import validate_robot_config
+from roborigo_retarget.config import validate_robot_config
 
 
 class RobotConfigValidationTest(unittest.TestCase):
@@ -19,7 +19,7 @@ class RobotConfigValidationTest(unittest.TestCase):
   def test_valid_target_config_passes(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       path = self._write(Path(directory), (
-        'robot_xml_path: "asset/robot/origo/mjcf/origo.xml"\n'
+        'robot_xml_path: "asset/robot/roborigo/mjcf/roborigo.xml"\n'
         "robot_links: {left_hip: [base_link, left_thigh_roll_link]}\n"
         "ik_match_table: {hips_mean: [base_link, 10, 0]}\n"
         "virtual_frames: {left_forearm_tip: {parent: left_elbow_pitch_link, pos: [0, 0, -0.167]}}\n"
@@ -32,7 +32,7 @@ class RobotConfigValidationTest(unittest.TestCase):
   def test_unknown_key_and_bad_entry_fail(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       path = self._write(Path(directory), (
-        'robot_xml_path: "asset/robot/origo/mjcf/origo.xml"\n'
+        'robot_xml_path: "asset/robot/roborigo/mjcf/roborigo.xml"\n'
         "unexpected_field: 1\n"
         "robot_links: {left_hip: [base_link]}\n"
         "ik_match_table: {hips_mean: [base_link, 10]}\n"
@@ -46,7 +46,7 @@ class RobotConfigValidationTest(unittest.TestCase):
   def test_target_contact_parameters_warn(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       path = self._write(Path(directory), (
-        'robot_xml_path: "asset/robot/origo/mjcf/origo.xml"\n'
+        'robot_xml_path: "asset/robot/roborigo/mjcf/roborigo.xml"\n'
         "robot_links: {left_hip: [base_link, left_thigh_roll_link]}\n"
         "ik_match_table: {hips_mean: [base_link, 10, 0]}\n"
         "contact_vel_threshold: 0.5\n"
@@ -58,7 +58,7 @@ class RobotConfigValidationTest(unittest.TestCase):
   def test_contact_frames_and_collision_constraints_validate(self) -> None:
     with tempfile.TemporaryDirectory() as directory:
       path = self._write(Path(directory), (
-        'robot_xml_path: "asset/robot/origo/mjcf/origo.xml"\n'
+        'robot_xml_path: "asset/robot/roborigo/mjcf/roborigo.xml"\n'
         "robot_links: {left_hip: [base_link, left_thigh_roll_link]}\n"
         "ik_match_table: {hips_mean: [base_link, 10, 0]}\n"
         "contact_frame_targets: {left_hand: {frame: left_forearm_tip, frame_type: site, source_keypoint: left_hand, position_cost: 80}}\n"

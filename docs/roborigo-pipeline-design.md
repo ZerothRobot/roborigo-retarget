@@ -2,11 +2,11 @@
 
 ## 目标
 
-使用 `origo-retarget` 的源动作回放、关键点提取和 Mink IK 管线，将 PartyMimic 的 G1 混合训练库及 Extreme 留出集重定向到 RoboRigo，并输出可由 PartyMimic 直接加载的 NPZ 数据。
+使用 `roborigo-retarget` 的源动作回放、关键点提取和 Mink IK 管线，将 PartyMimic 的 G1 混合训练库及 Extreme 留出集重定向到 RoboRigo，并输出可由 PartyMimic 直接加载的 NPZ 数据。
 
 ## 模型关系与边界
 
-Origo 与 RoboRigo 均为 21 个主动关节、22 个连杆的同构运动链，主动关节名称与拓扑一致，URDF 关节原点基本一致。RoboRigo 的质量属性、碰撞/视觉几何以及部分 effort、velocity 参数不同。当前 MJCF 使用完整 CAD 网格作为碰撞体；硬地面距离约束在低根高动作上会令样本 QP 无解，自碰撞也会产生不可行约束。因此本轮关闭 QP 碰撞约束，重定向后启用接触感知足底高度校正，且保留自碰撞限制作为已知局限。本方案复用 Origo 的关键点语义映射和 IK 约束作为初值，但使用 RoboRigo MJCF，重新核对关节限位、虚拟末端、足底接触点和可达性。不得把 Origo 模型输出标记为 RoboRigo。
+RoboRigo 为 21 个主动关节、22 个连杆的运动链。当前 MJCF 使用完整 CAD 网格作为碰撞体；硬地面距离约束在低根高动作上会令样本 QP 无解，自碰撞也会产生不可行约束。因此本轮关闭 QP 碰撞约束，重定向后启用接触感知足底高度校正，且保留自碰撞限制作为已知局限。本方案复用 G1 的关键点语义映射和 IK 约束作为初值，但使用 RoboRigo MJCF，重新核对关节限位、虚拟末端、足底接触点和可达性。
 
 输入为 PartyMimic G1 NPZ：根位姿来自 `body_pos_w[:, 0]`、`body_quat_w[:, 0]`，主动关节为 29 维 `joint_pos`，帧率来自 `fps`。CSV 适配必须根据 G1 MJCF 关节顺序显式校验，不假定现有 NPZ 的 body 顺序可直接映射。
 

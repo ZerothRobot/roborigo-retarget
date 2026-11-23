@@ -4,7 +4,7 @@
     列出工作区内可用的重定向源动作文件。
 
 用法：
-    python scripts/list_sources.py --workspace /path/to/Zeroth-Origo --path dataset/lafan1_g1
+    python scripts/list_sources.py --workspace /path/to/Zeroth-RoboRigo --path dataset/lafan1_g1
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
-from origo_retarget.motion import discover_sources
+from roborigo_retarget.motion import discover_sources
 
 
 def main() -> int:

@@ -1,8 +1,8 @@
 # =============================================================================
-# RoboRigo 重定向配置 —— 从 Origo 配置派生，需通过样本校验后用于数据生产
+# RoboRigo 重定向配置 —— 从 G1 配置派生，需通过样本校验后用于数据生产
 #
 # 本文件不是上游 ccrpRepo/robot_retargeter 的内容：上游只提供 g1/h2/t800 等
-# 机器人的配置，RoboRigo 与 Origo 运动链同构；几何、质量和部分动力学参数不同。
+# 机器人的配置，G1 与 RoboRigo 的运动链不同；body 名、几何、质量和动力学参数均需按 RoboRigo 改写。
 #
 # 生成方式：以 config/robot/g1.yaml 为模板，把 body 名替换为 RoboRigo 的，
 # 并按下面的「映射依据」逐条改写。字段语义以 scripts/ 中的代码为准
@@ -71,7 +71,7 @@ derived_bodies:
 # virtual_frames：目标侧虚拟参考点（可选）
 #
 # RoboRigo 没有腕关节和手掌，但重定向需要跟踪前臂远端的位置。该点不是机器人资产
-# 里的物理 body，也不应写进 origo-description；这里声明「父 body + 局部位置」，
+# 里的物理 body，也不应写进 roborigo-description；这里声明「父 body + 局部位置」，
 # robot_retarget.py 在加载模型时把它作为 MuJoCo site 加到内存模型里。
 # 局部位置取前臂网格远端：肘 body 原点沿 -Z 0.167168 m（与碰撞盒远端一致）。
 # smpl_replay.py 的 robot_links 长度计算也会解析 virtual_frames。

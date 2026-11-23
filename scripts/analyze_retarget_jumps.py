@@ -1,13 +1,13 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    对照 BVH 源骨架与 Origo CSV，统计关节跳变、根朝向差和源手臂姿态变化。
+    对照 BVH 源骨架与 RoboRigo CSV，统计关节跳变、根朝向差和源手臂姿态变化。
     输出按关节跳变幅度排序的 JSON 诊断报告。
 
 用法：
     python scripts/analyze_retarget_jumps.py \
       --source tests/fixtures/source_motions/LAFAN/dance1_subject2.bvh \
-      --motion output_data/robot_motion/copied_lafan_dance1_subject2_20261021_origo.csv \
+      --motion output_data/robot_motion/copied_lafan_dance1_subject2_20261021_roborigo.csv \
       --report output_data/retarget_diagnostics/copied_lafan_dance1_subject2_20261021/report.json \
       --output output_data/retarget_diagnostics/copied_lafan_dance1_subject2_20261021/jump_analysis.json
 """
@@ -26,7 +26,7 @@ from scipy.spatial.transform import Rotation
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from origo_retarget.importers import _bvh_to_arrays, _gltf_to_arrays, infer_bvh_source_unit
+from roborigo_retarget.importers import _bvh_to_arrays, _gltf_to_arrays, infer_bvh_source_unit
 
 ARM_BONES = ("LeftShoulder", "LeftArm", "LeftForeArm", "RightShoulder", "RightArm", "RightForeArm")
 
@@ -229,10 +229,10 @@ def main() -> int:
         source_positions.reshape(-1, 3)
       ).reshape(source_positions.shape)
 
-  target_config_path = Path(task_report.get("target_config", ROOT / "config/robot/origo.yaml"))
+  target_config_path = Path(task_report.get("target_config", ROOT / "config/robot/roborigo.yaml"))
   virtual_frames = load_virtual_frames(target_config_path)
 
-  model = mujoco.MjModel.from_xml_path(str(ROOT / "asset/robot/origo/mjcf/origo.xml"))
+  model = mujoco.MjModel.from_xml_path(str(ROOT / "asset/robot/roborigo/mjcf/roborigo.xml"))
   joint_names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, index) for index in range(1, model.njnt)]
   joint_values = robot_motion[:, 7:]
   if len(joint_names) != joint_values.shape[1]:
