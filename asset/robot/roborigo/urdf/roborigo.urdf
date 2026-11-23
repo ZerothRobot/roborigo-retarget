@@ -499,7 +499,7 @@
     <parent link="left_arm_roll_link" />
     <child link="left_arm_yaw_link" />
     <axis xyz="0 0 1" />
-    <limit lower="-0.7854" upper="0.7854" effort="10" velocity="24" />
+    <limit lower="-1.5708" upper="0.7854" effort="10" velocity="24" />
     <dynamics friction="0.146" damping="0.0306" />
   </joint>
   <link name="left_elbow_pitch_link">
@@ -619,7 +619,7 @@
     <parent link="right_arm_roll_link" />
     <child link="right_arm_yaw_link" />
     <axis xyz="0 0 1" />
-    <limit lower="-0.7854" upper="0.7854" effort="10" velocity="24" />
+    <limit lower="-0.7854" upper="1.5708" effort="10" velocity="24" />
     <dynamics friction="0.146" damping="0.0306" />
   </joint>
   <link name="right_elbow_pitch_link">
