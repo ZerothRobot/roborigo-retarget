@@ -210,6 +210,26 @@ python tools/export_amp_motion.py \
   --fps 50 --prefix fallAndGetUp_origo --segment-getup
 ```
 
+### 3c）PartyMimic G1 → RoboRigo 数据集重定向
+
+`tools/migrate_g1_to_roborigo.py` 复用本仓库的 G1 关键点回放与 Mink IK，将 PartyMimic G1 NPZ 转为 RoboRigo NPZ。Origo 与 RoboRigo 的主动关节拓扑和名称一致；目标模型、关节限位、足底接触点和虚拟前臂端点使用 RoboRigo 资产。转换器支持 `body_pos_w` / `body_quat_w` / `joint_pos` 格式，以及 Extreme 原始 `qpos` 格式：
+
+```bash
+python tools/migrate_g1_to_roborigo.py \
+  --source-dir ../origo-PartyMimic/data/motions/g1_mix \
+  --output-dir ../origo-PartyMimic/data/motions/roborigo_mix_origo_retarget \
+  --workers 8 --resume
+
+python tools/migrate_g1_to_roborigo.py \
+  --source-dir ../origo-PartyMimic/data/testsets/extreme_g1/motions \
+  --output-dir ../origo-PartyMimic/data/testsets/extreme_roborigo_origo_retarget/motions \
+  --source-fps 50 --workers 4 --resume
+```
+
+输出 NPZ 包含 `fps`、根部 `body_pos_w` / `body_quat_w`、21 维 `joint_pos`、`joint_names` 和 `qpos`；转换器逐条检查有限值与 URDF 关节限位，并生成来源 manifest。批量生成前应检查全身接触、帧间姿态连续性和回放效果。
+
+RoboRigo 当前的 CAD 网格碰撞几何不适合直接构造自碰撞 QP 约束，低根高动作也会使硬地面 QP 不可行。因此 RoboRigo 配置关闭 QP 碰撞约束，使用接触感知足底高度校正；自碰撞规避尚未纳入本管线。代表动作的低姿态 / Extreme 高残差应单独复核。
+
 ### 4）预览渲染（人工校验）
 
 `tool/render_compare.py` 把多个目标机器人的重定向结果并排渲染成 MP4 或抽帧拼图，

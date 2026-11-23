@@ -1,0 +1,428 @@
+# =============================================================================
+# RoboRigo 重定向配置 —— 从 Origo 配置派生，需通过样本校验后用于数据生产
+#
+# 本文件不是上游 ccrpRepo/robot_retargeter 的内容：上游只提供 g1/h2/t800 等
+# 机器人的配置，RoboRigo 与 Origo 运动链同构；几何、质量和部分动力学参数不同。
+#
+# 生成方式：以 config/robot/g1.yaml 为模板，把 body 名替换为 RoboRigo 的，
+# 并按下面的「映射依据」逐条改写。字段语义以 scripts/ 中的代码为准
+# （robot_retarget.py 读取 robot_xml_path / robot_links / contact_links /
+#  ik_match_table / joints_limit_offset_degrees / keypoints_path；
+#  smpl_replay.py 与 robot_replay.py 另外读取 knee_angle_offset_degrees /
+#  key_frame_config）。
+#
+# RoboRigo 参数已依据 RoboRigo MJCF/URDF 更新；批量生产前仍须通过代表动作验收。
+# =============================================================================
+
+robot_xml_path: "asset/robot/roborigo/mjcf/roborigo.xml"
+verbose: True
+render_debug: False
+keypoints_path: "output_data/keypoints/roborigo/body_check_001__A548_M_from_g1_keypoints.pkl"
+
+# 关节限位补偿：key 是「子串匹配」而非精确关节名
+# （robot_retarget.py::_apply_joints_limit_offset 用 `key in joint_name` 匹配）。
+#
+# ⚠️ RoboRigo 左右膝是镜像限位：左膝伸直位在下限 0，右膝伸直位在上限 0。
+# 原先用同一个 `knee_joint: [10, 0]` 同时抬两侧 lower bound，对右膝等于
+# 把 [-1.2217, 0] 变成 [-1.0472, 0]：伸直位 0 仍然可达，反而砍掉了 10° 屈曲。
+# 实测 BVH 有 658/3945 帧、Cranberry GLB 有 1092/3226 帧右膝停在伸直位 2° 内。
+# 现在按侧分别补偿：
+#   left_knee_joint  [10, 0]：0 ~ 1.2217 -> 0.1745 ~ 1.2217，远离下限奇异；
+#   right_knee_joint [0, -10]：-1.2217 ~ 0 -> -1.2217 ~ -0.1745，远离上限奇异。
+# elbow_pitch_joint 两侧零位都是伸直，偏移 0（条目保留用于记录取舍）。
+joints_limit_offset_degrees:
+  left_knee_joint: [10.0, 0.0]
+  right_knee_joint: [0.0, -10.0]
+  elbow_pitch_joint: [0.0, 0.0]
+
+# 两骨 IK 的膝盖弯曲强度（度）。上游文档建议实用值 15.0。
+knee_angle_offset_degrees: 15.0
+
+# -----------------------------------------------------------------------------
+# robot_links：骨架关键点 -> RoboRigo body 的段落定义
+#
+# 键必须覆盖 config/skeleton/skeleton.yaml 的全部 14 条骨架链，否则
+# smpl_replay.py::compute_link_scale_factors 会抛
+# "Missing robot link length for skeleton link: ..."。
+#
+# 映射依据（对应 g1.yaml 的同名键）：
+#   g1: left_hip  = [hips_sphere, left_hip_roll_link]     （骨盆 -> 髋 roll）
+#   g1: left_thigh= [left_hip_roll_link, left_knee_link]  （髋 roll -> 膝）
+#   g1: left_calf = [left_knee_link, left_ankle_roll_link]（膝 -> 踝 roll）
+# RoboRigo 的腿链是 base_link -> thigh_pitch -> thigh_roll -> thigh_yaw -> knee
+#   -> ankle_pitch -> ankle_roll，因此骨盆用 base_link、髋用 thigh_roll_link
+#   与 g1 的「跳过髋 pitch/yaw、以 roll 为髋关节参考」保持一致。
+# -----------------------------------------------------------------------------
+# -----------------------------------------------------------------------------
+# derived_bodies：目标侧的派生参考体（可选）
+#
+# 源骨架的 shoulder_mean 节点（两肩中点）在 RoboRigo 上不是一个 body：RoboRigo 的
+# 手臂链接在腰部的 torso_link 上，肩带中心只是左右肩 roll 体之间的一个点。
+# 骨架缩放按「语义链」逐段取目标模型的对应段长，若把 neck 取成 base_link->torso_link
+# （腰段 0.0986 m）、shoulder 取成 torso_link->left_arm_roll_link（0.2221 m），
+# 会与源侧「骨盆->肩带（竖直）」+「肩带->肩（横向）」的分解方向错位：
+# 骨架的肩会落到 (0, 0.2221, 0.0986)，而机器人实际在 (0.0229, 0.1662, 0.2445)，
+# 肩位恒差约 0.16 m。这里把肩带中心显式定义出来，两段即可与源侧一一对应。
+# -----------------------------------------------------------------------------
+derived_bodies:
+  shoulder_mean: [left_arm_roll_link, right_arm_roll_link]
+
+# -----------------------------------------------------------------------------
+# virtual_frames：目标侧虚拟参考点（可选）
+#
+# RoboRigo 没有腕关节和手掌，但重定向需要跟踪前臂远端的位置。该点不是机器人资产
+# 里的物理 body，也不应写进 origo-description；这里声明「父 body + 局部位置」，
+# robot_retarget.py 在加载模型时把它作为 MuJoCo site 加到内存模型里。
+# 局部位置取前臂网格远端：肘 body 原点沿 -Z 0.167168 m（与碰撞盒远端一致）。
+# smpl_replay.py 的 robot_links 长度计算也会解析 virtual_frames。
+# -----------------------------------------------------------------------------
+virtual_frames:
+  left_forearm_tip: {parent: left_elbow_pitch_link, pos: [0.0, 0.0, -0.167168]}
+  right_forearm_tip: {parent: right_elbow_pitch_link, pos: [0.0, 0.0, -0.167168]}
+
+robot_links:
+  left_hip: [base_link, left_thigh_roll_link]
+  left_thigh: [left_thigh_roll_link, left_knee_link]
+  left_calf: [left_knee_link, left_ankle_roll_link]
+
+  right_hip: [base_link, right_thigh_roll_link]
+  right_thigh: [right_thigh_roll_link, right_knee_link]
+  right_calf: [right_knee_link, right_ankle_roll_link]
+
+  # 骨盆 -> 肩带中心（对应 g1 的 [hips_sphere, neck_sphere]）。
+  # 源侧该段是竖直的「骨盆 -> 肩带」；肩带中心见上方 derived_bodies。
+  neck: [base_link, shoulder_mean]
+  # ⚠️ RoboRigo 没有 head / neck body，也没有颈关节。
+  # 这里把 head 折叠到 shoulder_mean（机器人侧长度为 0），配合 ik_match_table 中
+  # head 的权重 (0, 0)，等于「不约束头部」。头/颈姿态因此不被跟踪。
+  head: [shoulder_mean, shoulder_mean]
+
+  # 肩带中心 -> 肩（对应 g1 的 [neck_sphere, left_shoulder_roll_link]，源侧为横向）。
+  # RoboRigo 手臂链是 arm_pitch -> arm_roll -> arm_yaw -> elbow_pitch，
+  # 与腿同理取 arm_roll_link 作为「肩」参考体。
+  left_shoulder: [shoulder_mean, left_arm_roll_link]
+  left_arm: [left_arm_roll_link, left_elbow_pitch_link]
+  # RoboRigo 没有腕关节和手掌；用 virtual_frames 声明前臂远端，缩放并跟踪腕部位置。
+  left_fore_arm: [left_elbow_pitch_link, left_forearm_tip]
+
+  right_shoulder: [shoulder_mean, right_arm_roll_link]
+  right_arm: [right_arm_roll_link, right_elbow_pitch_link]
+  right_fore_arm: [right_elbow_pitch_link, right_forearm_tip]
+
+# -----------------------------------------------------------------------------
+# contact_links：承载足底接触几何的目标 body（本段保留，语义见下方 contact_points）
+#
+# 上游实现（robot_retarget.py::setup_contact_targets）原本要求
+#   len(目标 contact_links) == len(源关键点 contact_names)
+# 源是 g1 时 contact_names 固定为 6 个：
+#   [left_foot_end, left_toe, right_foot_end, right_toe, left_hand, right_hand]
+# 而 RoboRigo 只有左右两个踝 roll 体，逐一配对无法成立。现在改由 contact_points
+# 按语义配对（多个接触名可指向同一个 body），本段只用于声明「足底几何所在的 body」。
+# -----------------------------------------------------------------------------
+contact_links: [left_ankle_roll_link, right_ankle_roll_link]
+
+# -----------------------------------------------------------------------------
+# contact_points：源足部接触名 -> 目标侧接触点（本仓库新增，非上游字段）
+#
+# 上游只支持「contact_links 与源接触名等长、逐一配对」，RoboRigo 没有 toe / foot_end
+# body，只能给出 2 条，导致：
+#   (a) 追加接触关键点时找不到目标 body 而跳过，接触高度参考回落到**源空间**的
+#       g1 足端高度，RoboRigo 关键点的绝对高度未被修正；
+#   (b) 接触锁定因数量不等被整段跳过。
+# 本段显式声明「接触名 -> 接触点」，不再要求与源接触名数量相等，多个接触名可以
+# 指向同一个 body（RoboRigo 的 4 个足部接触点 -> 2 个踝体）。
+#
+# 取值来源：两个踝体的 4 个碰撞球代理即足跟 / 足尖，接触点取球体最低点
+#   left_ankle_roll_link_collision_0  : 球心 x = -0.06770、z = -0.03287（足跟）
+#   left_ankle_roll_link_collision_2  : 球心 x = +0.08230、z = -0.03287（足尖）
+#   半径 0.01，故最低点 z = -0.04287；零位踝体原点 z = +0.04285，足底恰好落在 z = 0，
+#   与该代理一致。用 geom 写法而不是写死数值，是为了资产更新后自动跟随；也可改写为
+#   left_foot_end: {body: left_ankle_roll_link, local_offset: [-0.06770, 0.0, -0.04287]}
+# 足部接触点用于足部接触锁定；手部支撑另由 contact_frame_targets 映射到虚拟 site。
+# -----------------------------------------------------------------------------
+# 重定向后处理：足底落地校正（只改根节点 z，不改关节角与 CSV 其他列）。
+#
+# contact_aware=true 时，若某帧至少一只脚被判为接触，则把该脚足底最低点对齐到
+# ground_clearance_m（可上可下）；非接触帧仍只向上抬。下压量受 max_drop 限制，
+# 并做 3 帧平滑后再用「不穿地」下界兜底。g1 不配置本段，保持逐位不变。
+# -----------------------------------------------------------------------------
+ground_clearance_m: 0.0
+ground_clearance_contact_aware: true
+ground_clearance_max_drop_m: 0.05
+# RoboRigo 暂不启用 QP 地面约束，使用接触感知的根高后处理避免足底穿地。
+ground_clearance_postprocess: true
+
+contact_points:
+  left_foot_end: {body: left_ankle_roll_link, local_offset: [-0.06770, 0.0, -0.04287]}
+  left_toe: {body: left_ankle_roll_link, local_offset: [0.08230, 0.0, -0.04287]}
+  right_foot_end: {body: right_ankle_roll_link, local_offset: [-0.06770, 0.0, -0.04287]}
+  right_toe: {body: right_ankle_roll_link, local_offset: [0.08230, 0.0, -0.04287]}
+
+contact_frame_targets:
+  left_hand:
+    frame: left_forearm_tip
+    frame_type: site
+    source_keypoint: left_hand
+    position_cost: 80.0
+  right_hand:
+    frame: right_forearm_tip
+    frame_type: site
+    source_keypoint: right_hand
+    position_cost: 80.0
+
+ik_max_joint_step_degrees:
+  joint: 12.0
+  knee_joint: 8.0
+  thigh_yaw_joint: 8.0
+# 自由关节（根节点）的逐帧位移窗口。只限制相对本帧起始位姿的增量，不改变任务。
+# 源动作根节点单帧最大旋转约 8.5°、平移约 4.5 cm；这里留出余量。
+ik_max_root_step:
+  joint: floating_base_joint
+  translation_m: 0.06
+  rotation_deg: 10.0
+ik_temporal_posture_cost: 0.5
+
+collision_avoidance:
+  enabled: false
+  ground_enabled: false
+  # 当前 RoboRigo 完整网格碰撞体会令低姿态动作的地面/自碰撞 QP 不可行，故两类约束均关闭。
+  # 接触感知根高后处理负责避免足底穿地；自碰撞限制需在加入简化凸代理后恢复。
+  self_collision_enabled: false
+  ground_geom: ground
+  activation_distance_m: 0.05
+  ground_margin_m: 0.0
+  self_margin_m: 0.0
+  gain: 0.85
+  # 该参数仅在碰撞约束启用时生效；当前 RoboRigo 配置关闭了碰撞约束。
+  recovery_gain: 0.5
+
+# 接触检测参数。注意实际生效位置：
+#   contact_vel_calculate_window / contact_vel_threshold / contact_height_threshold /
+#   contact_height_lpf_alpha 由**源侧**配置读取（robot_replay.py 取 source_robot_config，
+#   smpl_replay.py 取 skeleton_config），本文件的这四个值当前不参与流水线，
+#   保留是为了与 g1.yaml 的字段对齐、不制造两套格式。
+#   contact_pos_fixed_factor 由**目标侧**读取（robot_retarget.py 的接触锁定位置代价）。
+# 实测（dance1_subject2_from_g1）：该代价 0 / 15 / 30 对应接触相足底均值
+#   +1.51 / +1.39 / +1.14 cm（改权重前口径），即接触锁定对足端防滑有效但作用有限，
+#   取 15.0。
+contact_vel_calculate_window: 6
+contact_vel_threshold: 0.5
+contact_height_threshold: 0.05
+contact_height_lpf_alpha: 0.15
+contact_pos_fixed_factor: 15.0
+
+# 姿态正则项：每帧以上一帧关节姿态为参考，抑制冗余 IK 的分支跳变。
+# 键是关节名子串，值是权重；同一关节命中多个键时取最大值。
+# 旧字段 arm_posture_cost 仍兼容，等价于 "_arm_" + "elbow_pitch_joint"。
+#
+# 腿部 yaw / ankle roll 不做全局默认：5 个机器人 CSV 片段（walk/run/jumps/fight/fall）
+# 的 A/B 显示，加入腿部权重后 IK 姿态残差全部变差（walk 5.90→6.71、fight 8.47→9.97、
+# fall 11.46→12.31），位置与接触基本不变，fall 的 >45° 事件还由 2 增至 3。
+# 它只对 BVH 有明显收益（全片 >45° 12→7 次，最大 75.6°→61.8°），因此改为按源类型启用。
+posture_cost:
+  "_arm_": 10.0
+  "elbow_pitch_joint": 10.0
+
+# 按源类型追加的 posture 权重；pipeline 通过 --posture-profile 选择。
+posture_cost_by_source:
+  bvh:
+    "thigh_yaw_joint": 5.0
+    "ankle_roll_joint": 5.0
+
+# IK 求解参数：步长默认取模型 timestep（g1 0.002、RoboRigo 0.005），这里显式写出，
+# 便于不同机器人分别标定；收敛阈值作用在加权任务误差之和上。
+ik_step_size: 0.005
+ik_max_iter: 50
+ik_convergence_threshold: 0.001
+
+# -----------------------------------------------------------------------------
+# ik_match_table：骨架关键点 -> [RoboRigo body, 位置权重, 旋转权重]
+#
+# 逐项复核结果（dance1_subject2_from_g1，3945 帧；接触相足底高度由
+# tool/motion_metrics.py 统计）：
+#   髋 / 踝位置权重 30 -> 60：踝位置残差 2.32 -> 1.41 cm、髋位置残差 1.94 -> 1.55 cm，
+#     接触相足底由 +1.39 cm 浮空降到 +0.62 cm（g1 为 −0.62 / −0.90 cm）；
+#     代价是骨盆位置残差 0.46 -> 0.97 cm、姿态残差 9.60 -> 10.45°。
+#     全片段 IK 位置残差 0.0213 -> 0.0210 m，整体并未变差，故采用 60。
+#   其余条目的残差（位置 / 姿态，度）：shoulder 1.17/8.14、arm(肘) 2.91/14.89、
+#     thigh 3.00/10.70、calf 2.32/2.46、骨盆 0.46/—。髋 / 大腿的姿态残差偏大
+#     （15.8 / 10.7°）主要来自 g1 的 left/right_hip_roll_link 零位带 −10° 静倾、
+#     而 RoboRigo 的 thigh_roll 零位为 0，属 key_frame_config 一侧的待办，未在本次调整。
+#   位置权重与旋转权重同时为 0 的条目会被 robot_retarget.py 跳过（不建 IK 任务），
+#     这正是「RoboRigo 没有对应自由度」时的关闭方式。
+# -----------------------------------------------------------------------------
+ik_match_table: {
+  "hips_mean": ["base_link", 100, 0],
+
+  "left_hip": ["left_thigh_roll_link", 60, 3],
+  "left_thigh": ["left_knee_link", 0.0, 3.0],
+  "left_calf": ["left_ankle_roll_link", 60, 3],
+
+  "right_hip": ["right_thigh_roll_link", 60, 3],
+  "right_thigh": ["right_knee_link", 0.0, 3.0],
+  "right_calf": ["right_ankle_roll_link", 60, 3],
+
+  # RoboRigo 无颈/头自由度：权重全 0，等价于不约束（保留键是为了与关键点负载对齐）。
+  "head": ["torso_link", 0, 0],
+
+  # 手臂位置通过肩、肘和前臂末端三点跟踪；RoboRigo 前臂零位轴与 G1 相差 90°，
+  # 肩—肘—腕内角实测相差约 72°。位置任务按各自 MJCF 几何求解，不复用 G1 肘角。
+  # ⚠️ 手臂旋转任务实测（BVH 300 帧，shoulder/arm 旋转权重 1.0）：
+  #   IK 姿态残差 9.35° -> 53.45°，位置残差 2.91 -> 2.94 cm，明显变差。
+  #   当前 key_frame_config 的手臂轴映射不足以支撑旋转任务，故保持位置-only；
+  #   待按 RoboRigo URDF/MJCF 各 link 的 rpy 逐条复核后再启用旋转权重。
+  "left_shoulder": ["left_arm_roll_link", 30, 0],
+  "left_arm": ["left_elbow_pitch_link", 60, 0],
+  "left_fore_arm": ["left_forearm_tip", 60, 0],
+
+  "right_shoulder": ["right_arm_roll_link", 30, 0],
+  "right_arm": ["right_elbow_pitch_link", 60, 0],
+  "right_fore_arm": ["right_forearm_tip", 60, 0]
+}
+
+# -----------------------------------------------------------------------------
+# key_frame_config：骨架 body 姿态坐标系 -> 目标机器人 body 坐标系的轴映射。
+#
+# 该段逐字沿用上游 g1.yaml。上游不同机器人之间这一段的取值并不相同
+# （h2/r1 与 g1 相同，t800/pm01/DR02 与 g1 不同），说明它与目标机器人的
+# body 坐标系约定有关，不是纯源侧参数。
+# ⚠️【最重要的一项待确认】：RoboRigo 的 body 坐标系是 SolidWorks -> URDF 导出时
+# 决定的，与 Unitree/其他厂商的约定未必一致。若重定向后出现整体姿态歪斜
+# （尤其是手臂与躯干），第一处要检查的就是这里的 axis_map_cols，
+# 需要用 RoboRigo 的 URDF/MJCF 里各 link 的 rpy 重新推算。
+# -----------------------------------------------------------------------------
+key_frame_config:
+  hips_mean:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  left_up_leg:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  left_leg:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  left_foot:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  right_up_leg:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  right_leg:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  right_foot:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  shoulder_mean:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+  # ⚠️ 键名是「源骨架节点名」（robot_replay.py 用 child_body 查本段），不是目标链名：
+  #    left_arm      -> 影响关键点 left_shoulder（驱动 left_arm_roll_link，肩）
+  #    left_fore_arm -> 影响关键点 left_arm（驱动 left_elbow_pitch_link，小臂）
+  #    left_hand     -> 生成独立的 left_hand 关键点，供 contact_frame_targets 使用
+  left_arm:
+    # 上臂段：g1 的 left_shoulder_roll_link 与 RoboRigo 的 left_arm_roll_link 零位 world 旋转
+    # 均为单位阵，肢段长轴同为 -Z，约定一致，不需要偏移。
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [0.0, 1.0, 0.0]
+      z: [-1.0, 0.0, 0.0]
+  left_fore_arm:
+    # G1 肘零位前臂长轴为 +X、RoboRigo 为 -Z，二者局部轴相差 90°，故源骨段旋转映射补 -90°。
+    # 该轴修正只影响旋转任务；当前 RoboRigo 手臂仅启用位置任务。
+    offset_deg_xyz: [0.0, -90.0, 0.0]
+    axis_map_cols:
+      x: [1.0, 0.0, 0.0]
+      y: [0.0, 1.0, 0.0]
+      z: [0.0, 0.0, 1.0]
+  left_hand:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [1.0, 0.0, 0.0]
+      y: [0.0, 1.0, 0.0]
+      z: [0.0, 0.0, 1.0]
+  right_arm:
+    # 同 left_arm：右上臂段两侧约定一致（长轴 -Z），不补偏移。
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [0.0, -1.0, 0.0]
+      z: [1.0, 0.0, 0.0]
+  right_fore_arm:
+    # 同 left_fore_arm：G1 右前臂长轴 +X、RoboRigo 右前臂长轴 -Z，源骨段旋转映射补 -90°。
+    offset_deg_xyz: [0.0, -90.0, 0.0]
+    axis_map_cols:
+      x: [-1.0, 0.0, 0.0]
+      y: [0.0, -1.0, 0.0]
+      z: [0.0, 0.0, 1.0]
+  right_hand:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [-1.0, 0.0, 0.0]
+      y: [0.0, -1.0, 0.0]
+      z: [0.0, 0.0, 1.0]
+  head:
+    offset_deg_xyz: [0.0, 0.0, 0.0]
+    axis_map_cols:
+      x: [0.0, 0.0, 1.0]
+      y: [1.0, 0.0, 0.0]
+      z: [0.0, 1.0, 0.0]
+
+# =============================================================================
+# DRAFT TODO（本文件尚未验证通过的清单）
+#
+# 1. [最重要，未完成] key_frame_config 的手臂轴映射仍待在启用旋转任务前复核。
+#    当前 RoboRigo 手臂只启用位置任务，不使用源侧肢段旋转；
+#    其余条目仍逐字沿用 g1 的 axis_map_cols。已核对两侧零位世界姿态除 g1 的
+#    left/right_hip_roll_link 带 −10° 静倾外全为单位阵，映射本身成立；但该静倾使
+#    RoboRigo 的髋 / 大腿姿态残差偏大（14.4 / 8.7°，g1 为 1.6 / 1.9°），需继续按
+#    RoboRigo URDF/MJCF 中各 link 的 rpy 逐条验证。
+# 2. [已完成] 接触锁定已恢复：contact_links 与源接触名的数量约束不再适用，
+#    改由 contact_points 按语义配对（见上文两段注释）。
+# 3. [已完成] ik_match_table 的髋 / 踝位置权重（30 -> 60）与 joints_limit_offset_degrees
+#    的肘关节抬升（[20, 0] -> [0, 0]）已按实测重标定；contact_* 中只有
+#    contact_pos_fixed_factor 由本文件生效（已确认取 15.0），其余四项由源侧配置读取。
+# 4. [未完成] head 链在 RoboRigo 上长度为 0（被折叠到 shoulder_mean），头部姿态不被跟踪；
+#    前臂末端由 virtual_frames 表示，只跟踪位置，不跟踪前臂姿态。
+# 5. [已完成支撑映射] 双臂只有 4 自由度且无腕部。left_hand / right_hand 接触名
+#    由 contact_frame_targets 映射到 left_forearm_tip / right_forearm_tip 虚拟 site，
+#    源关键点使用独立的 left_hand / right_hand 端点；接触区间内锁定该 site 的位置。
+#    手掌 / 抓取动作仍缺少对应末端，抓取类动作的表现需要单独评估。
+# 6. [已评估，不启用] SMPL 零位对齐：asset/skeleton/mjcf/skeleton.xml 的 rest pose
+#    所有 body 都在 (0,0,1)，无法提供有效骨长；用运动低运动帧替代后，300 帧样本的
+#    IK 姿态残差 13.77° -> 85.01°、位置残差 1.32 -> 4.04 cm，明显变差。若要做，
+#    需要先从 SMPL 模型生成真正的 rest pose，再计算常量偏移。
+# 7. [已评估，不启用] 手臂旋转任务：shoulder/arm 旋转权重 1.0 时 300 帧 BVH 样本的
+#    IK 姿态残差 9.35° -> 53.45°，位置残差 2.91 -> 2.94 cm，故保持位置-only。
+# 8. [已评估，保留默认开启] 自动姿态校准：关闭后 BVH/GLB 的 IK 姿态残差
+#    13.76° / 9.31° -> 77.99° / 91.00°，说明统一骨架的源姿态仍需参考帧对齐；
+#    默认保持开启，用 --no-auto-calibration 做对照。
+# 9. [已按源类型拆分] 腿部 posture 权重：5 个机器人 CSV 片段（walk/run/jumps/fight/fall）
+#    加腿部权重后 IK 姿态残差全部变差、fall 的 >45° 事件 2 -> 3；只对 BVH 有效
+#    （>45° 12 -> 4，最大 75.6° -> 61.7°）。因此只在 posture_cost_by_source.bvh 启用。
+# =============================================================================
