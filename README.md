@@ -217,12 +217,12 @@ python tools/export_amp_motion.py \
 ```bash
 python tools/migrate_g1_to_roborigo.py \
   --source-dir ../roborigo-PartyMimic/data/motions/g1_mix \
-  --output-dir ../roborigo-PartyMimic/data/motions/roborigo_mix_roborigo_retarget \
+  --output-dir ../roborigo-PartyMimic/data/motions/roborigo_mix_retarget \
   --workers 8 --resume
 
 python tools/migrate_g1_to_roborigo.py \
   --source-dir ../roborigo-PartyMimic/data/testsets/extreme_g1/motions \
-  --output-dir ../roborigo-PartyMimic/data/testsets/extreme_roborigo_roborigo_retarget/motions \
+  --output-dir ../roborigo-PartyMimic/data/testsets/extreme_roborigo_retarget/motions \
   --source-fps 50 --workers 4 --resume
 ```
 
