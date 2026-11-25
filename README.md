@@ -306,6 +306,8 @@ RoboRigo 配置新增以下字段。G1 等未声明这些字段的目标保持�
 | `ik_max_joint_step_degrees` | 按关节名子串配置逐帧最大角度变化；`joint` 为默认值，`knee_joint`、`thigh_yaw_joint` 单独收紧。 |
 | `ik_max_root_step` | 自由关节（根节点）的逐帧平移上限（`translation_m`）与旋转上限（`rotation_deg`）；旋转边界沿当前旋转轴施加。 |
 | `ik_temporal_posture_cost` | 以本帧起始配置为目标的正则权重，抑制求解过程中的漂移。 |
+| `posture_target_joint_map_by_source` | 指定源类型下，将关键点文件携带的源关节轨迹作为目标关节的逐帧姿态参考，需与对应 `posture_cost_by_source` 权重配合使用。 |
+| `ik_orientation_cost_by_source` | 按源类型覆盖关键点任务的旋转代价，用于逐帧约束基座朝向。 |
 | `collision_avoidance` | 地面与自碰撞距离约束；`ground_enabled`、`self_collision_enabled`、`activation_distance_m`、`ground_margin_m`、`self_margin_m`、`gain`、`recovery_gain`。 |
 | `ground_clearance_postprocess` | 关闭仅调整根节点 z 的足底后处理，改由 IK 内地面约束处理全身穿透。 |
 

@@ -11,6 +11,11 @@ keypoints_path: "output_data/keypoints/e1/walk_from_e1_keypoints.pkl"
 contact_links: [left_ankle_roll_link,
                 right_ankle_roll_link,
                 left_wrist_roll_link, right_wrist_roll_link]
+# 接触状态按脚底位置计算。E1 的 ankle_roll body 原点高于脚底约 5.8 cm，
+# 使用 body 原点会被 5 cm 高度阈值全部排除，因此将采样点放到脚底中心。
+contact_points:
+  left_foot_end: {body: left_ankle_roll_link, local_offset: [0.0, 0.0, -0.0578]}
+  right_foot_end: {body: right_ankle_roll_link, local_offset: [0.0, 0.0, -0.0578]}
 
 contact_vel_calculate_window: 6
 contact_vel_threshold: 0.5

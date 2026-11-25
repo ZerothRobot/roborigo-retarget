@@ -209,6 +209,23 @@ def load_robot_motion_csv(csv_path: Path) -> np.ndarray:
 	return qpos
 
 
+def extract_scalar_joint_tracks(
+	source_robot_mjcf_path: Path, qpos_frames: np.ndarray
+) -> tuple[list[str], np.ndarray]:
+	model = mujoco.MjModel.from_xml_path(str(source_robot_mjcf_path))
+	joint_ids = [
+		joint_id
+		for joint_id in range(model.njnt)
+		if int(model.jnt_type[joint_id]) in {
+			int(mujoco.mjtJoint.mjJNT_HINGE),
+			int(mujoco.mjtJoint.mjJNT_SLIDE),
+		}
+	]
+	joint_names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, joint_id) for joint_id in joint_ids]
+	qpos_addresses = [int(model.jnt_qposadr[joint_id]) for joint_id in joint_ids]
+	return joint_names, qpos_frames[:, qpos_addresses].astype(np.float32)
+
+
 def load_robot_motion_fps(source_robot_config_path: Path, fps_override: float) -> float:
 	if fps_override > 0.0:
 		return float(fps_override)
@@ -359,6 +376,7 @@ def build_robot_replay_buffers(
 	source_robot_mjcf_path: Path,
 	source_robot_links: dict[str, tuple[str, str]],
 	contact_body_names: tuple[str, ...],
+	contact_points: dict[str, tuple[str, np.ndarray]] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 	model = mujoco.MjModel.from_xml_path(str(source_robot_mjcf_path))
 	data = mujoco.MjData(model)
@@ -373,10 +391,20 @@ def build_robot_replay_buffers(
 		else:
 			resolved_body_ids[semantic_name] = get_body_id(model, body_spec)
 
-	contact_body_ids = [get_body_id(model, body_name) for body_name in contact_body_names]
+	contact_frames = []
+	contact_points = contact_points or {}
+	for body_name in contact_body_names:
+		contact_name = canonicalize_contact_name(body_name)
+		point_body_name, local_offset = contact_points.get(
+			contact_name,
+			(body_name, np.zeros(3, dtype=np.float32)),
+		)
+		contact_frames.append(
+			(get_body_id(model, point_body_name), np.asarray(local_offset, dtype=np.float32))
+		)
 	positions = np.zeros((qpos_frames.shape[0], len(REPLAY_BODY_NAMES), 3), dtype=np.float32)
 	quaternions = np.broadcast_to(IDENTITY_QUAT_WXYZ, (qpos_frames.shape[0], len(REPLAY_BODY_NAMES), 4)).copy()
-	contact_positions = np.zeros((qpos_frames.shape[0], len(contact_body_ids), 3), dtype=np.float32)
+	contact_positions = np.zeros((qpos_frames.shape[0], len(contact_frames), 3), dtype=np.float32)
 
 	frame_iter = iter_progress(
 		enumerate(qpos_frames),
@@ -403,8 +431,11 @@ def build_robot_replay_buffers(
 				positions[frame_idx, slot, :] = data.xpos[body_spec]
 				quaternions[frame_idx, slot, :] = data.xquat[body_spec]
 
-		for contact_idx, body_id in enumerate(contact_body_ids):
-			contact_positions[frame_idx, contact_idx, :] = data.xpos[body_id]
+		for contact_idx, (body_id, local_offset) in enumerate(contact_frames):
+			body_rotation = data.xmat[body_id].reshape(3, 3)
+			contact_positions[frame_idx, contact_idx, :] = (
+				data.xpos[body_id] + body_rotation @ local_offset
+			)
 
 	return positions.astype(np.float32), quaternions.astype(np.float32), contact_positions
 
@@ -905,6 +936,7 @@ def main() -> None:
 	source_robot_links = load_robot_links_config(source_robot_config_path)
 	target_robot_links = load_robot_links_config(target_robot_config_path)
 	source_contact_links = load_yaml_body_list_config(source_robot_config_path, "contact_links")
+	source_contact_points = load_contact_points_config(source_robot_config_path)
 	contact_names = tuple(canonicalize_contact_name(name) for name in source_contact_links)
 
 	qpos_frames = load_robot_motion_csv(motion_file)
@@ -913,6 +945,10 @@ def main() -> None:
 		source_robot_mjcf_path=source_robot_mjcf_path,
 		source_robot_links=source_robot_links,
 		contact_body_names=source_contact_links,
+		contact_points=source_contact_points,
+	)
+	source_joint_names, source_joint_positions = extract_scalar_joint_tracks(
+		source_robot_mjcf_path, qpos_frames
 	)
 	fps = load_robot_motion_fps(source_robot_config_path, args.fps)
 	contact_vel_window = load_scalar_int_config(
@@ -1027,6 +1063,8 @@ def main() -> None:
 		contact_positions=contact_positions[export_indices],
 		contact_speeds=contact_speeds[export_indices],
 		contact_states=contact_states[export_indices],
+		source_joint_names=source_joint_names,
+		source_joint_positions=source_joint_positions[export_indices],
 		contact_vel_window=contact_vel_window,
 		contact_vel_threshold=contact_vel_threshold,
 		contact_height_threshold=contact_height_threshold,

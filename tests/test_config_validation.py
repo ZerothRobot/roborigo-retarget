@@ -25,6 +25,8 @@ class RobotConfigValidationTest(unittest.TestCase):
         "virtual_frames: {left_forearm_tip: {parent: left_elbow_pitch_link, pos: [0, 0, -0.167]}}\n"
         "posture_cost: {_arm_: 10.0}\n"
         "posture_cost_by_source: {bvh: {thigh_yaw_joint: 5.0}}\n"
+        "posture_target_joint_map_by_source: {e1: {torso_joint: waist_yaw_joint, left_elbow_pitch_joint: {source: left_elbow_joint, scale: 1.0}}}\n"
+        "ik_orientation_cost_by_source: {e1: {hips_mean: 8.0}}\n"
       ))
       result = validate_robot_config(path, role="target")
       self.assertTrue(result["ok"], result["errors"])

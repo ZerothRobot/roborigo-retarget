@@ -68,7 +68,7 @@ def parse_args() -> argparse.Namespace:
         "--posture-profile",
         type=str,
         default="default",
-        help="Select an optional posture_cost_by_source profile (e.g. bvh, glb, robot).",
+        help="Select a posture profile such as e1, bvh, glb, or robot.",
     )
     render_debug_group = parser.add_mutually_exclusive_group()
     render_debug_group.add_argument(
@@ -126,6 +126,8 @@ class RobotRetarget:
         ground_clearance_postprocess: bool = True,
         arm_posture_cost: float = 0.0,
         posture_cost: dict | None = None,
+        posture_target_joint_map: dict | None = None,
+        orientation_cost_by_keypoint: dict | None = None,
         virtual_frames: dict | None = None,
         ik_step_size: float | None = None,
         ik_max_iter: int = 50,
@@ -160,6 +162,9 @@ class RobotRetarget:
         self.ground_clearance_postprocess = bool(ground_clearance_postprocess)
         self.arm_posture_cost = float(arm_posture_cost)
         self.posture_cost = dict(posture_cost or {})
+        self.posture_target_joint_map = dict(posture_target_joint_map or {})
+        self.orientation_cost_by_keypoint = dict(orientation_cost_by_keypoint or {})
+        self.posture_target_sources = {}
         self.arm_posture_task = None
         self.temporal_posture_task = None
         self.verbose = verbose
@@ -177,8 +182,8 @@ class RobotRetarget:
 
         self.robot_motor_names = {}
 
-        self.setup_retarget_configuration()
         self.load_keypoints()
+        self.setup_retarget_configuration()
         self._initialize_root_from_first_keypoint()
         self.setup_contact_targets()
 
@@ -305,6 +310,41 @@ class RobotRetarget:
         }
         self.keypoints_pos = keypoints_data["positions"] 
         self.keypoints_quat = keypoints_data["quaternions"]  
+        source_joint_names = keypoints_data.get("source_joint_names", [])
+        source_joint_positions = keypoints_data.get("source_joint_positions")
+        if source_joint_positions is not None:
+            source_joint_positions = np.asarray(source_joint_positions, dtype=np.float64)
+            if source_joint_positions.ndim != 2 or source_joint_positions.shape[0] != len(self.keypoints_pos):
+                raise ValueError("Source joint target track shape does not match keypoint frames")
+            if source_joint_positions.shape[1] != len(source_joint_names):
+                raise ValueError("Source joint target names do not match source joint track width")
+            source_joint_index = {name: index for index, name in enumerate(source_joint_names)}
+            for target_name, target_spec in self.posture_target_joint_map.items():
+                if isinstance(target_spec, str):
+                    source_name, scale, offset = target_spec, 1.0, 0.0
+                else:
+                    source_name = str(target_spec.get("source", ""))
+                    scale = float(target_spec.get("scale", 1.0))
+                    offset = float(target_spec.get("offset", 0.0))
+                target_joint_id = mujoco.mj_name2id(self.model, mujoco.mjtObj.mjOBJ_JOINT, target_name)
+                if target_joint_id < 0 or source_name not in source_joint_index:
+                    continue
+                if int(self.model.jnt_type[target_joint_id]) not in {
+                    int(mujoco.mjtJoint.mjJNT_HINGE), int(mujoco.mjtJoint.mjJNT_SLIDE)
+                }:
+                    continue
+                target_qpos_address = int(self.model.jnt_qposadr[target_joint_id])
+                source_index = source_joint_index[source_name]
+                target_track = source_joint_positions[:, source_index] * scale + offset
+                target_lower, target_upper = self.model.jnt_range[target_joint_id]
+                target_track = np.clip(target_track, target_lower, target_upper)
+                self.posture_target_sources[target_name] = (target_qpos_address, target_track)
+        unmatched_targets = set(self.posture_target_joint_map) - set(self.posture_target_sources)
+        for target_name in unmatched_targets:
+            self.posture_target_joint_map.pop(target_name, None)
+            self.posture_cost.pop(target_name, None)
+        if unmatched_targets:
+            print("[posture target] Missing source joint tracks for mapped joints. Their target posture weights are disabled.")
         self.contact_names = keypoints_data.get("contact_names", [])
         self.contact_state_name_to_idx = {
             contact_name: idx for idx, contact_name in enumerate(self.contact_names)
@@ -384,11 +424,14 @@ class RobotRetarget:
             robot_frame, pos_weight, rot_weight = entry
             if pos_weight != 0 or rot_weight != 0:
                 frame_type = "site" if robot_frame in self.virtual_frames else "body"
+                orientation_cost = float(
+                    self.orientation_cost_by_keypoint.get(keypoint_name, rot_weight)
+                )
                 task = mink.FrameTask(
                     frame_name=robot_frame,
                     frame_type=frame_type,
                     position_cost=pos_weight,
-                    orientation_cost=rot_weight,
+                    orientation_cost=orientation_cost,
                     lm_damping=1,
                 )
                 # Use the keypoint name as the key for indexing keypoint data in update_targets
@@ -930,6 +973,8 @@ class RobotRetarget:
             for frame_idx in tqdm(range(self.num_frames), desc="Retargeting", unit="frame"):
                 start_time = time.time()
                 frame_reference = self.configuration.q.copy()
+                for qpos_address, target_track in self.posture_target_sources.values():
+                    frame_reference[qpos_address] = target_track[frame_idx]
                 if self.frame_joint_step_limit is not None:
                     self.frame_joint_step_limit.set_reference(frame_reference)
                 if self.frame_root_step_limit is not None:
@@ -1214,6 +1259,10 @@ if  __name__ == "__main__":
     profile_cost = posture_by_source.get(args.posture_profile) or {} if isinstance(posture_by_source, dict) else {}
     if isinstance(profile_cost, dict):
         posture_cost.update({str(key): float(value) for key, value in profile_cost.items()})
+    posture_targets_by_source = config.get("posture_target_joint_map_by_source") or {}
+    posture_target_joint_map = dict(posture_targets_by_source.get(args.posture_profile) or {})
+    orientation_costs_by_source = config.get("ik_orientation_cost_by_source") or {}
+    orientation_cost_by_keypoint = dict(orientation_costs_by_source.get(args.posture_profile) or {})
     virtual_frames = config.get("virtual_frames")
     ik_step_size = config.get("ik_step_size")
     ik_max_iter = int(config.get("ik_max_iter", 50))
@@ -1252,6 +1301,8 @@ if  __name__ == "__main__":
         ground_clearance_postprocess=bool(config.get("ground_clearance_postprocess", True)),
         arm_posture_cost=float(config.get("arm_posture_cost", 0.0)),
         posture_cost=posture_cost,
+        posture_target_joint_map=posture_target_joint_map,
+        orientation_cost_by_keypoint=orientation_cost_by_keypoint,
         virtual_frames=virtual_frames,
         ik_step_size=None if ik_step_size is None else float(ik_step_size),
         ik_max_iter=ik_max_iter,

@@ -171,7 +171,7 @@ def main() -> None:
             write_source_csv(source, source_csv, expected_e1_joints)
             print(f"[migrate] {stem}: source_fps={source_fps:g} fps_in={fps_in:g} fps_out={fps_out:g}", flush=True)
             run_command([sys.executable, str(REPO_ROOT / "scripts/robot_replay.py"), "--no-viewer", "--motion-file", str(source_csv), "--source-robot-config", str(source_config), "--target-robot-config", str(target_config), "--fps", f"{fps_in:g}", "--output-path", str(keypoints)], REPO_ROOT)
-            run_command([sys.executable, str(REPO_ROOT / "scripts/robot_retarget.py"), "--config", str(target_config), "--no-render-debug"], REPO_ROOT)
+            run_command([sys.executable, str(REPO_ROOT / "scripts/robot_retarget.py"), "--config", str(target_config), "--no-render-debug", "--posture-profile", "e1"], REPO_ROOT)
             generated = REPO_ROOT / "output_data/robot_motion" / f"{work_stem}_roborigo.csv"
             if not generated.exists():
                 raise FileNotFoundError(f"Retarget output not found: {generated}")

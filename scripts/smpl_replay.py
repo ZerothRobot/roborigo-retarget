@@ -2722,6 +2722,8 @@ def save_keypoints_pkl(
 	contact_height_threshold: float | None = None,
 	auto_calibration: dict[str, object] | None = None,
 	heading_alignment: dict[str, object] | None = None,
+	source_joint_names: list[str] | None = None,
+	source_joint_positions: np.ndarray | None = None,
 ) -> None:
 	output_path.parent.mkdir(parents=True, exist_ok=True)
 	payload = {
@@ -2737,6 +2739,9 @@ def save_keypoints_pkl(
 		payload["auto_calibration"] = auto_calibration
 	if heading_alignment is not None:
 		payload["heading_alignment"] = heading_alignment
+	if source_joint_names is not None and source_joint_positions is not None:
+		payload["source_joint_names"] = list(source_joint_names)
+		payload["source_joint_positions"] = source_joint_positions.astype(np.float32)
 	if contact_positions is not None:
 		payload["contact_positions"] = contact_positions.astype(np.float32)
 	# if contact_speeds is not None:

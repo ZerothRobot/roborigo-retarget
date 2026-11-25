@@ -40,6 +40,8 @@ KNOWN_ROBOT_CONFIG_KEYS = {
     "arm_posture_cost",
     "posture_cost",
     "posture_cost_by_source",
+    "posture_target_joint_map_by_source",
+    "ik_orientation_cost_by_source",
     "ik_step_size",
     "ik_max_iter",
     "ik_convergence_threshold",
@@ -107,6 +109,42 @@ def _validate_ik_match_table(data: dict[str, Any], errors: list[str]) -> None:
             continue
         if not isinstance(entry[0], str) or not _is_number(entry[1]) or not _is_number(entry[2]):
             errors.append(f"ik_match_table.{name} 的 frame/权重类型无效")
+
+
+def _validate_posture_target_joint_map(data: dict[str, Any], errors: list[str]) -> None:
+    value = data.get("posture_target_joint_map_by_source")
+    if value is not None:
+        if not isinstance(value, dict):
+            errors.append("posture_target_joint_map_by_source 必须是按源类型分组的映射")
+        else:
+            for profile, mapping in value.items():
+                if not isinstance(profile, str) or not isinstance(mapping, dict):
+                    errors.append(f"posture_target_joint_map_by_source.{profile} 必须是关节映射")
+                    continue
+                for target_name, spec in mapping.items():
+                    if not isinstance(target_name, str) or not target_name:
+                        errors.append(f"posture_target_joint_map_by_source.{profile} 含有无效目标关节名")
+                    elif isinstance(spec, str) and spec:
+                        continue
+                    elif isinstance(spec, dict) and isinstance(spec.get("source"), str) and spec["source"]:
+                        for field in ("scale", "offset"):
+                            if field in spec and not _is_number(spec[field]):
+                                errors.append(f"posture_target_joint_map_by_source.{profile}.{target_name}.{field} 必须是数值")
+                    else:
+                        errors.append(f"posture_target_joint_map_by_source.{profile}.{target_name} 必须是源关节名或 source/scale/offset 映射")
+
+    orientation_costs = data.get("ik_orientation_cost_by_source")
+    if orientation_costs is not None:
+        if not isinstance(orientation_costs, dict):
+            errors.append("ik_orientation_cost_by_source 必须是按源类型分组的映射")
+        else:
+            for profile, costs in orientation_costs.items():
+                if not isinstance(profile, str) or not isinstance(costs, dict):
+                    errors.append(f"ik_orientation_cost_by_source.{profile} 必须是关键点到权重的映射")
+                    continue
+                for keypoint, weight in costs.items():
+                    if not isinstance(keypoint, str) or not keypoint or not _is_number(weight) or weight < 0:
+                        errors.append(f"ik_orientation_cost_by_source.{profile}.{keypoint} 必须是非负数值")
 
 
 def _validate_posture_cost(data: dict[str, Any], errors: list[str]) -> None:
@@ -249,6 +287,7 @@ def validate_robot_config(path: Path, role: str = "target") -> dict[str, Any]:
     if role == "target":
         _validate_ik_match_table(data, errors)
     _validate_posture_cost(data, errors)
+    _validate_posture_target_joint_map(data, errors)
     _validate_contact_points(data, errors)
     _validate_contact_frame_targets(data, errors)
     _validate_collision_avoidance(data, errors)

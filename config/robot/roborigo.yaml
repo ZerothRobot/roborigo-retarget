@@ -53,20 +53,9 @@ knee_angle_offset_degrees: 15.0
 #   -> ankle_pitch -> ankle_roll，因此骨盆用 base_link、髋用 thigh_roll_link
 #   与 g1 的「跳过髋 pitch/yaw、以 roll 为髋关节参考」保持一致。
 # -----------------------------------------------------------------------------
-# -----------------------------------------------------------------------------
-# derived_bodies：目标侧的派生参考体（可选）
-#
-# 源骨架的 shoulder_mean 节点（两肩中点）在 RoboRigo 上不是一个 body：RoboRigo 的
-# 手臂链接在腰部的 torso_link 上，肩带中心只是左右肩 roll 体之间的一个点。
-# 骨架缩放按「语义链」逐段取目标模型的对应段长，若把 neck 取成 base_link->torso_link
-# （腰段 0.0986 m）、shoulder 取成 torso_link->left_arm_roll_link（0.2221 m），
-# 会与源侧「骨盆->肩带（竖直）」+「肩带->肩（横向）」的分解方向错位：
-# 骨架的肩会落到 (0, 0.2221, 0.0986)，而机器人实际在 (0.0229, 0.1662, 0.2445)，
-# 肩位恒差约 0.16 m。这里把肩带中心显式定义出来，两段即可与源侧一一对应。
-# -----------------------------------------------------------------------------
-derived_bodies:
-  shoulder_mean: [left_arm_roll_link, right_arm_roll_link]
-
+# RoboRigo 没有独立肩带中心 body。neck 使用 base_link -> torso_link，肩链从
+# torso_link 分别连接左右 arm_roll_link，避免将 shoulder_mean 中点误作额外骨段，
+# 造成躯干高度重复计入并抬高整组关键点。
 # -----------------------------------------------------------------------------
 # virtual_frames：目标侧虚拟参考点（可选）
 #
@@ -89,23 +78,20 @@ robot_links:
   right_thigh: [right_thigh_roll_link, right_knee_link]
   right_calf: [right_knee_link, right_ankle_roll_link]
 
-  # 骨盆 -> 肩带中心（对应 g1 的 [hips_sphere, neck_sphere]）。
-  # 源侧该段是竖直的「骨盆 -> 肩带」；肩带中心见上方 derived_bodies。
-  neck: [base_link, shoulder_mean]
-  # ⚠️ RoboRigo 没有 head / neck body，也没有颈关节。
-  # 这里把 head 折叠到 shoulder_mean（机器人侧长度为 0），配合 ik_match_table 中
-  # head 的权重 (0, 0)，等于「不约束头部」。头/颈姿态因此不被跟踪。
-  head: [shoulder_mean, shoulder_mean]
+  # 骨盆 -> 躯干参考点。RoboRigo 的 torso_link 承载两侧手臂链。
+  neck: [base_link, torso_link]
+  # RoboRigo 无头部自由度，头部目标折叠到 torso_link 并由零权重忽略。
+  head: [torso_link, torso_link]
 
-  # 肩带中心 -> 肩（对应 g1 的 [neck_sphere, left_shoulder_roll_link]，源侧为横向）。
+  # 躯干参考点 -> 肩（对应源侧 neck_sphere -> shoulder_pitch_link）。
   # RoboRigo 手臂链是 arm_pitch -> arm_roll -> arm_yaw -> elbow_pitch，
   # 与腿同理取 arm_roll_link 作为「肩」参考体。
-  left_shoulder: [shoulder_mean, left_arm_roll_link]
+  left_shoulder: [torso_link, left_arm_roll_link]
   left_arm: [left_arm_roll_link, left_elbow_pitch_link]
   # RoboRigo 没有腕关节和手掌；用 virtual_frames 声明前臂远端，缩放并跟踪腕部位置。
   left_fore_arm: [left_elbow_pitch_link, left_forearm_tip]
 
-  right_shoulder: [shoulder_mean, right_arm_roll_link]
+  right_shoulder: [torso_link, right_arm_roll_link]
   right_arm: [right_arm_roll_link, right_elbow_pitch_link]
   right_fore_arm: [right_elbow_pitch_link, right_forearm_tip]
 
@@ -224,7 +210,23 @@ posture_cost:
   "elbow_pitch_joint": 10.0
 
 # 按源类型追加的 posture 权重；pipeline 通过 --posture-profile 选择。
+# 机器人到机器人重定向时，按源关节轨迹为目标关节提供逐帧姿态参考。
+# E1 与 RoboRigo 的腰部 yaw 轴一致，避免手臂位置任务把 torso_joint 用作补偿自由度。
+posture_target_joint_map_by_source:
+  e1:
+    torso_joint: waist_yaw_joint
+    # E1 与 RoboRigo 的肘关节正方向相反，零位前臂方向约差 90°。
+    left_elbow_pitch_joint: {source: left_elbow_joint, scale: -1.0, offset: 1.5707963267948966}
+    right_elbow_pitch_joint: {source: right_elbow_joint, scale: 1.0, offset: -1.5707963267948966}
+
+ik_orientation_cost_by_source:
+  e1:
+    hips_mean: 80.0
+
 posture_cost_by_source:
+  e1:
+    torso_joint: 50.0
+    elbow_pitch_joint: 80.0
   bvh:
     "thigh_yaw_joint": 5.0
     "ankle_roll_joint": 5.0
@@ -334,12 +336,6 @@ key_frame_config:
       x: [0.0, 0.0, 1.0]
       y: [1.0, 0.0, 0.0]
       z: [0.0, 1.0, 0.0]
-  shoulder_mean:
-    offset_deg_xyz: [0.0, 0.0, 0.0]
-    axis_map_cols:
-      x: [0.0, 0.0, 1.0]
-      y: [1.0, 0.0, 0.0]
-      z: [0.0, 1.0, 0.0]
   # ⚠️ 键名是「源骨架节点名」（robot_replay.py 用 child_body 查本段），不是目标链名：
   #    left_arm      -> 影响关键点 left_shoulder（驱动 left_arm_roll_link，肩）
   #    left_fore_arm -> 影响关键点 left_arm（驱动 left_elbow_pitch_link，小臂）
@@ -407,7 +403,7 @@ key_frame_config:
 # 3. [已完成] ik_match_table 的髋 / 踝位置权重（30 -> 60）与 joints_limit_offset_degrees
 #    的肘关节抬升（[20, 0] -> [0, 0]）已按实测重标定；contact_* 中只有
 #    contact_pos_fixed_factor 由本文件生效（已确认取 15.0），其余四项由源侧配置读取。
-# 4. [未完成] head 链在 RoboRigo 上长度为 0（被折叠到 shoulder_mean），头部姿态不被跟踪；
+# 4. [未完成] head 链在 RoboRigo 上长度为 0（被折叠到 torso_link），头部姿态不被跟踪；
 #    前臂末端由 virtual_frames 表示，只跟踪位置，不跟踪前臂姿态。
 # 5. [已完成支撑映射] 双臂只有 4 自由度且无腕部。left_hand / right_hand 接触名
 #    由 contact_frame_targets 映射到 left_forearm_tip / right_forearm_tip 虚拟 site，
