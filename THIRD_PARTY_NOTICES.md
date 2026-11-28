@@ -75,6 +75,16 @@
 
 ## 3. 动作数据集
 
+### 100STYLE（外部验证数据，不入库）
+
+- **来源**：<https://www.ianxmason.com/100style/>（Mason, Starke, Komura，
+  *Real-Time Style Modelling of Human Locomotion via Feature-Wise Transformations
+  and Local Motion Phases*，2022）
+- **位置**：本地 `/home/zero/Documents/100STYLE`（不在本仓库内）
+- **许可证**：CC BY 4.0
+- **用途**：验证 `scripts/motion_replay.py` 的 BVH 路线并录制对比视频；
+  视频与中间产物位于 `output_data/`（不入库），本仓库不分发数据本身。
+
 | 位置 | 来源 | 许可证 |
 |---|---|---|
 | `dataset/lafan1_g1/` | Ubisoft LAFAN1 重定向到 G1 的 CSV，<https://github.com/ubisoft/ubisoft-laforge-animation-dataset> | LAFAN1 CC BY-NC-ND 4.0 |
