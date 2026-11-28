@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-# ---------------------------------------------------------------------------
-# Migrated from ccrpRepo/robot_retargeter
-#   https://github.com/ccrpRepo/robot_retargeter
-#   Upstream declares no license. See THIRD_PARTY_NOTICES.md for provenance,
-#   attribution and the list of local modifications.
-# ---------------------------------------------------------------------------
 """Replay robot motion CSV and export retargeted keypoints.
 
 This script loads a source-robot motion CSV, replays it through MuJoCo,
@@ -49,7 +43,6 @@ from smpl_replay import (
 	apply_link_scales_to_positions,
 	average_quaternions_wxyz,
 	compute_contact_height_offsets,
-	compute_contact_point_offset_in_anchor_frame,
 	compute_leg_displacement_scale,
 	compute_link_geometry_from_positions,
 	compute_link_scale_factors,
@@ -59,7 +52,6 @@ from smpl_replay import (
 	derive_leg_body_chain_from_links,
 	format_progress_line,
 	iter_progress,
-	load_contact_points_config,
 	load_key_frame_config,
 	load_path_config,
 	load_robot_links_config,
@@ -209,23 +201,6 @@ def load_robot_motion_csv(csv_path: Path) -> np.ndarray:
 	return qpos
 
 
-def extract_scalar_joint_tracks(
-	source_robot_mjcf_path: Path, qpos_frames: np.ndarray
-) -> tuple[list[str], np.ndarray]:
-	model = mujoco.MjModel.from_xml_path(str(source_robot_mjcf_path))
-	joint_ids = [
-		joint_id
-		for joint_id in range(model.njnt)
-		if int(model.jnt_type[joint_id]) in {
-			int(mujoco.mjtJoint.mjJNT_HINGE),
-			int(mujoco.mjtJoint.mjJNT_SLIDE),
-		}
-	]
-	joint_names = [mujoco.mj_id2name(model, mujoco.mjtObj.mjOBJ_JOINT, joint_id) for joint_id in joint_ids]
-	qpos_addresses = [int(model.jnt_qposadr[joint_id]) for joint_id in joint_ids]
-	return joint_names, qpos_frames[:, qpos_addresses].astype(np.float32)
-
-
 def load_robot_motion_fps(source_robot_config_path: Path, fps_override: float) -> float:
 	if fps_override > 0.0:
 		return float(fps_override)
@@ -301,10 +276,6 @@ def canonicalize_contact_name(body_name: str) -> str:
 		return "left_foot_end"
 	if "right" in lower and "foot" in lower and "end" in lower:
 		return "right_foot_end"
-	if "left" in lower and "ankle" in lower:
-		return "left_foot_end"
-	if "right" in lower and "ankle" in lower:
-		return "right_foot_end"
 	if "left" in lower and ("hand" in lower or "wrist" in lower):
 		return "left_hand"
 	if "right" in lower and ("hand" in lower or "wrist" in lower):
@@ -376,7 +347,6 @@ def build_robot_replay_buffers(
 	source_robot_mjcf_path: Path,
 	source_robot_links: dict[str, tuple[str, str]],
 	contact_body_names: tuple[str, ...],
-	contact_points: dict[str, tuple[str, np.ndarray]] | None = None,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
 	model = mujoco.MjModel.from_xml_path(str(source_robot_mjcf_path))
 	data = mujoco.MjData(model)
@@ -391,20 +361,10 @@ def build_robot_replay_buffers(
 		else:
 			resolved_body_ids[semantic_name] = get_body_id(model, body_spec)
 
-	contact_frames = []
-	contact_points = contact_points or {}
-	for body_name in contact_body_names:
-		contact_name = canonicalize_contact_name(body_name)
-		point_body_name, local_offset = contact_points.get(
-			contact_name,
-			(body_name, np.zeros(3, dtype=np.float32)),
-		)
-		contact_frames.append(
-			(get_body_id(model, point_body_name), np.asarray(local_offset, dtype=np.float32))
-		)
+	contact_body_ids = [get_body_id(model, body_name) for body_name in contact_body_names]
 	positions = np.zeros((qpos_frames.shape[0], len(REPLAY_BODY_NAMES), 3), dtype=np.float32)
 	quaternions = np.broadcast_to(IDENTITY_QUAT_WXYZ, (qpos_frames.shape[0], len(REPLAY_BODY_NAMES), 4)).copy()
-	contact_positions = np.zeros((qpos_frames.shape[0], len(contact_frames), 3), dtype=np.float32)
+	contact_positions = np.zeros((qpos_frames.shape[0], len(contact_body_ids), 3), dtype=np.float32)
 
 	frame_iter = iter_progress(
 		enumerate(qpos_frames),
@@ -431,11 +391,8 @@ def build_robot_replay_buffers(
 				positions[frame_idx, slot, :] = data.xpos[body_spec]
 				quaternions[frame_idx, slot, :] = data.xquat[body_spec]
 
-		for contact_idx, (body_id, local_offset) in enumerate(contact_frames):
-			body_rotation = data.xmat[body_id].reshape(3, 3)
-			contact_positions[frame_idx, contact_idx, :] = (
-				data.xpos[body_id] + body_rotation @ local_offset
-			)
+		for contact_idx, body_id in enumerate(contact_body_ids):
+			contact_positions[frame_idx, contact_idx, :] = data.xpos[body_id]
 
 	return positions.astype(np.float32), quaternions.astype(np.float32), contact_positions
 
@@ -472,7 +429,6 @@ def append_target_contact_keypoints(
 	contact_name_to_body = {
 		canonicalize_contact_name(body_name): body_name for body_name in target_contact_links
 	}
-	contact_points = load_contact_points_config(target_robot_config_path, target_robot_mjcf_path)
 	anchor_specs = (
 		("left_foot_end", "left_calf"),
 		("right_foot_end", "right_calf"),
@@ -485,6 +441,9 @@ def append_target_contact_keypoints(
 	extra_names: list[str] = []
 
 	for contact_name, anchor_link_name in anchor_specs:
+		target_body_name = contact_name_to_body.get(contact_name)
+		if target_body_name is None:
+			continue
 		if anchor_link_name not in target_robot_links:
 			raise ValueError(f"Missing target robot link required for extra contact keypoints: {anchor_link_name}")
 		anchor_body_name = target_robot_links[anchor_link_name][1]
@@ -492,32 +451,15 @@ def append_target_contact_keypoints(
 		anchor_positions = keypoints[:, anchor_idx, :]
 		anchor_quaternions = keypoint_quaternions[:, anchor_idx, :]
 		anchor_raw_quat = anchor_raw_quaternions[:, anchor_idx, :]
-
-		# contact_points 优先：接触点允许直接挂在锚点 body 上（RoboRigo 的足底即踝体上的一点）
-		if contact_name in contact_points:
-			target_body_name, target_local_offset = contact_points[contact_name]
-			local_offset = compute_contact_point_offset_in_anchor_frame(
-				target_robot_mjcf_path,
-				anchor_body=anchor_body_name,
-				target_body=target_body_name,
-				target_local_offset=target_local_offset,
-			)
-			extra_name = contact_name
-		else:
-			target_body_name = contact_name_to_body.get(contact_name)
-			if target_body_name is None:
-				continue
-			local_offset = compute_robot_body_local_offset(
-				target_robot_mjcf_path,
-				anchor_body=anchor_body_name,
-				target_body=target_body_name,
-			)
-			extra_name = target_body_name
-
+		local_offset = compute_robot_body_local_offset(
+			target_robot_mjcf_path,
+			anchor_body=anchor_body_name,
+			target_body=target_body_name,
+		)
 		world_offset = quat_rotate_vectors_wxyz(anchor_raw_quat, local_offset)
 		extra_positions.append(anchor_positions + world_offset)
 		extra_quaternions.append(anchor_quaternions)
-		extra_names.append(extra_name)
+		extra_names.append(target_body_name)
 
 	if not extra_positions:
 		return keypoints, keypoint_quaternions, extra_names
@@ -589,8 +531,6 @@ def build_robot_retarget_keypoints(
 		dict[str, np.ndarray],
 		dict[str, float | np.ndarray],
 		dict[str, bool],
-		np.ndarray,
-		np.ndarray,
 	]:
 	body_slots = {name: idx for idx, name in enumerate(REPLAY_BODY_NAMES)}
 	target_robot_links = load_robot_links_config(target_robot_config_path)
@@ -659,23 +599,6 @@ def build_robot_retarget_keypoints(
 			euler_offset,
 		)
 		ordered_quaternions[:, keypoint_idx, :] = ordered_raw_quaternions[:, keypoint_idx, :]
-	contact_keypoint_names = ("left_hand", "right_hand")
-	contact_keypoints = np.stack(
-		[retarget_keypoints[:, body_slots[name], :] for name in contact_keypoint_names], axis=1
-	).astype(np.float32)
-	contact_keypoint_quaternions = np.stack(
-		[
-			transform_key_frame_quaternions_wxyz(
-				retarget_quaternions[:, body_slots[name], :],
-				source_key_frame_axis_map.get(name, np.eye(3, dtype=np.float32)),
-				source_key_frame_offset_degrees.get(name, np.zeros(3, dtype=np.float32)),
-				key_frame_axis_map.get(name, np.eye(3, dtype=np.float32)),
-				key_frame_offset_degrees.get(name, np.zeros(3, dtype=np.float32)),
-			)
-			for name in contact_keypoint_names
-		],
-		axis=1,
-	)
 
 	return (
 		ordered_keypoints,
@@ -684,8 +607,6 @@ def build_robot_retarget_keypoints(
 		source_link_vectors,
 		link_scales,
 		link_scale_is_static,
-		contact_keypoints,
-		contact_keypoint_quaternions,
 	)
 
 
@@ -936,7 +857,6 @@ def main() -> None:
 	source_robot_links = load_robot_links_config(source_robot_config_path)
 	target_robot_links = load_robot_links_config(target_robot_config_path)
 	source_contact_links = load_yaml_body_list_config(source_robot_config_path, "contact_links")
-	source_contact_points = load_contact_points_config(source_robot_config_path)
 	contact_names = tuple(canonicalize_contact_name(name) for name in source_contact_links)
 
 	qpos_frames = load_robot_motion_csv(motion_file)
@@ -945,10 +865,6 @@ def main() -> None:
 		source_robot_mjcf_path=source_robot_mjcf_path,
 		source_robot_links=source_robot_links,
 		contact_body_names=source_contact_links,
-		contact_points=source_contact_points,
-	)
-	source_joint_names, source_joint_positions = extract_scalar_joint_tracks(
-		source_robot_mjcf_path, qpos_frames
 	)
 	fps = load_robot_motion_fps(source_robot_config_path, args.fps)
 	contact_vel_window = load_scalar_int_config(
@@ -990,8 +906,6 @@ def main() -> None:
 		source_link_vectors,
 		link_scales,
 		link_scale_is_static,
-		contact_keypoints,
-		contact_keypoint_quaternions,
 	) = build_robot_retarget_keypoints(
 		source_positions=positions,
 		source_quaternions=quaternions,
@@ -1017,24 +931,12 @@ def main() -> None:
 		skeleton_link_vectors=source_link_vectors,
 		knee_angle_offset_degrees=knee_angle_offset_degrees,
 	)
-	root_positions_before_scale = retarget_keypoints[:, 0, :].copy()
 	retarget_keypoints = scale_keypoint_frame_displacements(
 		keypoints=retarget_keypoints,
 		displacement_scale=leg_displacement_scale,
 		root_keypoint_idx=0,
 	)
-	contact_keypoints += (retarget_keypoints[:, 0, :] - root_positions_before_scale)[:, None, :]
-	retarget_keypoints = np.concatenate((retarget_keypoints, contact_keypoints), axis=1)
-	retarget_keypoint_quaternions = np.concatenate(
-		(retarget_keypoint_quaternions, contact_keypoint_quaternions), axis=1
-	)
-	keypoint_names = [
-		"hips_mean",
-		*list(target_robot_links.keys()),
-		*extra_keypoint_names,
-		"left_hand",
-		"right_hand",
-	]
+	keypoint_names = ["hips_mean", *list(target_robot_links.keys()), *extra_keypoint_names]
 	retarget_keypoints, contact_height_offsets = offset_keypoints_by_contact_height(
 		keypoints=retarget_keypoints,
 		keypoint_names=keypoint_names,
@@ -1049,29 +951,22 @@ def main() -> None:
 		source_robot_config_path=source_robot_config_path,
 		target_robot_config_path=target_robot_config_path,
 	)
-	# 导出区间只裁剪关键点负载，不改变交互式 viewer 的完整轨迹。
-	# stride > 1 时导出帧率按 stride 折算，避免下游把子采样动作按源帧率播放。
-	export_indices = select_frame_slice(retarget_keypoints.shape[0], args.start_frame, args.end_frame, args.stride)
-	export_fps = float(fps) / max(1, int(args.stride or 1))
 	save_keypoints_pkl(
 		output_path=keypoint_output_path,
 		keypoint_names=keypoint_names,
-		positions=retarget_keypoints[export_indices],
-		quaternions=retarget_keypoint_quaternions[export_indices],
-		fps=export_fps,
+		positions=retarget_keypoints,
+		quaternions=retarget_keypoint_quaternions,
+		fps=fps,
 		contact_names=contact_names,
-		contact_positions=contact_positions[export_indices],
-		contact_speeds=contact_speeds[export_indices],
-		contact_states=contact_states[export_indices],
-		source_joint_names=source_joint_names,
-		source_joint_positions=source_joint_positions[export_indices],
+		contact_positions=contact_positions,
+		contact_speeds=contact_speeds,
+		contact_states=contact_states,
 		contact_vel_window=contact_vel_window,
 		contact_vel_threshold=contact_vel_threshold,
 		contact_height_threshold=contact_height_threshold,
 	)
-	print(f"exported_frames: {len(export_indices)} / {retarget_keypoints.shape[0]}, exported_fps: {export_fps:.6g}")
 
-	frame_ids = export_indices
+	frame_ids = select_frame_slice(positions.shape[0], args.start_frame, args.end_frame, args.stride)
 	if args.print_summary:
 		print_robot_summary(
 			motion_file=motion_file,

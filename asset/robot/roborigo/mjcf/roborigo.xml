@@ -1,5 +1,5 @@
 <mujoco model="roborigo">
-  <compiler angle="radian" meshdir="meshes" />
+  <compiler angle="radian" meshdir="../meshes" />
   <option timestep="0.005" gravity="0 0 -9.81" integrator="implicitfast" />
   <default>
     <joint damping="0" frictionloss="0" />
@@ -30,7 +30,7 @@
     <mesh name="link_22" content_type="model/stl" file="link_22.STL" />
   </asset>
   <worldbody>
-    <body name="base_link" pos="0 0 0.368">
+    <body name="base_link" pos="0 0 0.368015">
       <freejoint name="floating_base_joint" />
       <inertial pos="0.0076095340773316561 -7.3803666024302439e-06 0.034512064673813007" quat="0.7075391290721007 0.70667199713155471 -0.0014134058405736571 0.0010351743448707477" mass="1.519797740327774" diaginertia="0.0031967719981550241 0.0024007996794336581 0.0021138764492708664" />
       <geom quat="1 0 0 0" type="mesh" contype="0" conaffinity="0" group="2" rgba="0.698039 0.698039 0.698039 1" density="0" mesh="base_link" name="base_link_visual_0" />

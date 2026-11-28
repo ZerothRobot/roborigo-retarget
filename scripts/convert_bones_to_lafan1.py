@@ -1,10 +1,4 @@
 #!/usr/bin/env python3
-# ---------------------------------------------------------------------------
-# Migrated from ccrpRepo/robot_retargeter
-#   https://github.com/ccrpRepo/robot_retargeter
-#   Upstream declares no license. See THIRD_PARTY_NOTICES.md for provenance,
-#   attribution and the list of local modifications.
-# ---------------------------------------------------------------------------
 """Convert G1 CSV motions to LAFAN1-like CSV format.
 
 Input format (G1 CSV):

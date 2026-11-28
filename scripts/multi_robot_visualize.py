@@ -1,9 +1,3 @@
-# ---------------------------------------------------------------------------
-# Migrated from ccrpRepo/robot_retargeter
-#   https://github.com/ccrpRepo/robot_retargeter
-#   Upstream declares no license. See THIRD_PARTY_NOTICES.md for provenance,
-#   attribution and the list of local modifications.
-# ---------------------------------------------------------------------------
 """Visualize motion trajectories of multiple robots simultaneously with MuJoCo.
 
 File naming convention: <motion_name>_<robot_name>.csv, for example Form_1_stageii_g1.csv.

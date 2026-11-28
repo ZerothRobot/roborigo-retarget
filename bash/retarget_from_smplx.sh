@@ -1,10 +1,4 @@
 #!/usr/bin/env bash
-# ---------------------------------------------------------------------------
-# Migrated from ccrpRepo/robot_retargeter
-#   https://github.com/ccrpRepo/robot_retargeter
-#   Upstream declares no license. See THIRD_PARTY_NOTICES.md for provenance,
-#   attribution and the list of local modifications.
-# ---------------------------------------------------------------------------
 set -euo pipefail
 
 # Step 1) Run smpl_replay without viewer        (per robot)
