@@ -1,8 +1,7 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    统一骨架到 SMPL 语义节点的规范化：派生点、足尖/手部合成、接触序列。
-    输出与 scripts/smpl_replay.py 的 REPLAY_BODY_NAMES 顺序一致。
+    统一骨架到 24 个重定向节点的组装：语义映射、toe/hand 合成、派生点。
 """
 
 from __future__ import annotations
@@ -12,7 +11,6 @@ from pathlib import Path
 import numpy as np
 
 from .naming import (
-    CANONICAL_BONES,
     DEFAULT_ALIAS_PATH,
     DERIVED_BONES,
     REPLAY_BODY_NAMES,
@@ -267,50 +265,3 @@ def build_replay_bodies(
     return positions, quaternions, resolved
 
 
-def windowed_point_speeds(point_positions: np.ndarray, fps: float, window: int) -> np.ndarray:
-    if fps <= 0.0:
-        raise ValueError(f"帧率必须为正：{fps}")
-    if window <= 0:
-        raise ValueError(f"窗口必须为正：{window}")
-    num_frames = point_positions.shape[0]
-    half_window = max(1, window // 2)
-    speeds = np.zeros(point_positions.shape[:2], dtype=np.float32)
-    for frame_index in range(num_frames):
-        start = max(0, frame_index - half_window)
-        end = min(num_frames - 1, frame_index + half_window)
-        delta = end - start
-        if delta <= 0:
-            continue
-        displacement = point_positions[end, :, :] - point_positions[start, :, :]
-        speeds[frame_index, :] = np.linalg.norm(displacement, axis=-1) / (delta / fps)
-    return speeds
-
-
-def contact_sequence(
-    positions: np.ndarray,
-    *,
-    contact_names: tuple[str, ...],
-    fps: float,
-    sole_offset_m: float,
-    vel_window: int,
-    vel_threshold: float,
-    height_threshold: float,
-    toe_forward_m: float = 0.12,
-) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """计算 6 个接触点的世界位置、窗口速度与接触状态。"""
-    points = np.zeros((positions.shape[0], len(contact_names), 3), dtype=np.float32)
-    for index, name in enumerate(contact_names):
-        side = "left" if name.startswith("left") else "right"
-        if name.endswith("_foot_end"):
-            points[:, index] = positions[:, _SLOTS[f"{side}_foot"]]
-            points[:, index, 2] -= sole_offset_m
-        elif name.endswith("_toe"):
-            toe_slot = _SLOTS[f"{side}_toe"]
-            points[:, index] = positions[:, toe_slot]
-        elif name.endswith("_hand"):
-            points[:, index] = positions[:, _SLOTS[f"{side}_hand"]]
-        else:
-            raise ValueError(f"未知接触名：{name}")
-    speeds = windowed_point_speeds(points, fps=fps, window=vel_window)
-    states = np.logical_and(speeds <= float(vel_threshold), points[:, :, 2] <= float(height_threshold))
-    return points, speeds, states.astype(np.bool_)

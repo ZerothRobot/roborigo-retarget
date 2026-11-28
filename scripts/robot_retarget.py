@@ -126,8 +126,27 @@ class RobotRetarget:
 
         self.robot_motor_names = {}
 
+        self._apply_orientation_policy()
         self.setup_retarget_configuration()
         self.load_keypoints()
+
+    def _apply_orientation_policy(self):
+        """关键点负载声明 position_only 时关闭全部旋转任务。
+
+        源适配层（BVH / glTF）在骨骼局部轴与机器人铰链约定不一致时会写入该标记；
+        此时仅跟踪位置，避免旋转目标与位置目标互相冲突。
+        """
+        try:
+            with open(self.keypoint_path, "rb") as keypoint_file:
+                payload = pickle.load(keypoint_file)
+        except (OSError, pickle.UnpicklingError):
+            return
+        if payload.get("orientation_mode") != "position_only":
+            return
+        for entry in self.ik_match_table.values():
+            entry[2] = 0.0
+        if self.verbose:
+            print("[orientation] position_only keypoints: rotation tasks disabled")
         self.setup_contact_targets()
 
     def _normalize_contact_body_names(self, contact_body_names):

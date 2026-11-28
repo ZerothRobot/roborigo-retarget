@@ -38,6 +38,13 @@ import yaml
 from scipy.spatial.transform import Rotation
 from tqdm import tqdm
 
+# 本仓库的 BVH / glTF 源适配层；SMPL-X 分支仍由本文件原有逻辑处理。
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
+from roborigo_retarget.provider import (  # noqa: E402
+	build_unified_buffers,
+	build_unified_contact,
+)
+
 
 SMPL_PARENTS = np.array(
 	[-1, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 12, 12, 13, 14, 16, 17, 18, 19],
@@ -2038,7 +2045,18 @@ def build_replay_buffers(
 	device: str,
 	chunk_size: int,
 	translation_offset: np.ndarray,
-) -> tuple[np.ndarray, np.ndarray, float, str]:
+) -> tuple[np.ndarray, np.ndarray, float, str, object | None]:
+	unified_motion = build_unified_buffers(motion_file, translation_offset)
+	if unified_motion is not None:
+		print(f"[motion source] {motion_file.suffix.lower()} -> {unified_motion.source_format} "
+			f"({unified_motion.orientation_mode})")
+		return (
+			unified_motion.positions,
+			unified_motion.quaternions,
+			unified_motion.fps,
+			"neutral",
+			unified_motion,
+		)
 	motion, inferred_gender, fps = load_motion_arrays(motion_file)
 	gender = normalize_gender(inferred_gender, gender_override)
 	num_betas = int(min(10, max(1, motion["betas"].shape[0])))
@@ -2092,7 +2110,7 @@ def build_replay_buffers(
 		quaternions[:, :base_body_count, :],
 	)
 
-	return positions, quaternions, fps, gender
+	return positions, quaternions, fps, gender, None
 
 
 def print_summary(
@@ -2124,6 +2142,7 @@ def save_keypoints_pkl(
 	contact_vel_window: int | None = None,
 	contact_vel_threshold: float | None = None,
 	contact_height_threshold: float | None = None,
+	extra: dict | None = None,
 ) -> None:
 	output_path.parent.mkdir(parents=True, exist_ok=True)
 	payload = {
@@ -2131,6 +2150,8 @@ def save_keypoints_pkl(
 		"positions": positions.astype(np.float32),
 		"quaternions": quaternions.astype(np.float32),
 	}
+	if extra:
+		payload.update(extra)
 	if fps is not None:
 		payload["fps"] = float(fps)
 	if contact_names is not None:
@@ -2323,7 +2344,7 @@ def main() -> None:
 		robot_mjcf_path=robot_mjcf_path,
 	)
 
-	positions, quaternions, inferred_fps, gender = build_replay_buffers(
+	positions, quaternions, inferred_fps, gender, unified_motion = build_replay_buffers(
 		motion_file=args.motion_file.expanduser().resolve(),
 		smpl_model_path=args.smpl_model_path.expanduser().resolve(),
 		gender_override=args.gender,
@@ -2352,16 +2373,27 @@ def main() -> None:
 		"contact_height_lpf_alpha",
 		default=0.2,
 	)
-	contact_positions, contact_speeds, contact_states = compute_contact_sequence(
-		positions=positions,
-		quaternions=quaternions,
-		contact_links=contact_links,
-		skeleton_mjcf_path=skeleton_mjcf_path,
-		fps=inferred_fps,
-		vel_window=contact_vel_window,
-		vel_threshold=contact_vel_threshold,
-		height_threshold=contact_height_threshold,
-	)
+	if unified_motion is None:
+		contact_positions, contact_speeds, contact_states = compute_contact_sequence(
+			positions=positions,
+			quaternions=quaternions,
+			contact_links=contact_links,
+			skeleton_mjcf_path=skeleton_mjcf_path,
+			fps=inferred_fps,
+			vel_window=contact_vel_window,
+			vel_threshold=contact_vel_threshold,
+			height_threshold=contact_height_threshold,
+		)
+	else:
+		contact_positions, contact_states = build_unified_contact(
+			unified_motion,
+			skeleton_config_path,
+		)
+		contact_speeds = compute_windowed_point_speeds(
+			contact_positions,
+			fps=inferred_fps,
+			window=contact_vel_window,
+		)
 	(
 		retarget_keypoints,
 		retarget_keypoint_quaternions,
@@ -2427,6 +2459,7 @@ def main() -> None:
 		contact_vel_window=contact_vel_window,
 		contact_vel_threshold=contact_vel_threshold,
 		contact_height_threshold=contact_height_threshold,
+		extra={"orientation_mode": unified_motion.orientation_mode} if unified_motion is not None else None,
 	)
 
 	fps = float(args.fps) if args.fps > 0.0 else inferred_fps
