@@ -1,7 +1,7 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    BVH / glTF / 统一骨架 NPZ 的解析、规范化与重定向源适配。
+    BVH / 统一骨架 NPZ 的解析、规范化与重定向源适配。
 """
 
 from .bodies import build_replay_bodies

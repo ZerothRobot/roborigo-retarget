@@ -38,7 +38,7 @@ import yaml
 from scipy.spatial.transform import Rotation
 from tqdm import tqdm
 
-# 本仓库的 BVH / glTF 源适配层；SMPL-X 分支仍由本文件原有逻辑处理。
+# 本仓库的 BVH 源适配层；SMPL-X 分支仍由本文件原有逻辑处理。
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from roborigo_retarget.provider import (  # noqa: E402
 	build_unified_buffers,
@@ -2048,8 +2048,7 @@ def build_replay_buffers(
 ) -> tuple[np.ndarray, np.ndarray, float, str, object | None]:
 	unified_motion = build_unified_buffers(motion_file, translation_offset)
 	if unified_motion is not None:
-		print(f"[motion source] {motion_file.suffix.lower()} -> {unified_motion.source_format} "
-			f"({unified_motion.orientation_mode})")
+		print(f"[motion source] {motion_file.suffix.lower()} -> {unified_motion.source_format}")
 		return (
 			unified_motion.positions,
 			unified_motion.quaternions,
@@ -2142,7 +2141,6 @@ def save_keypoints_pkl(
 	contact_vel_window: int | None = None,
 	contact_vel_threshold: float | None = None,
 	contact_height_threshold: float | None = None,
-	extra: dict | None = None,
 ) -> None:
 	output_path.parent.mkdir(parents=True, exist_ok=True)
 	payload = {
@@ -2150,8 +2148,6 @@ def save_keypoints_pkl(
 		"positions": positions.astype(np.float32),
 		"quaternions": quaternions.astype(np.float32),
 	}
-	if extra:
-		payload.update(extra)
 	if fps is not None:
 		payload["fps"] = float(fps)
 	if contact_names is not None:
@@ -2459,7 +2455,6 @@ def main() -> None:
 		contact_vel_window=contact_vel_window,
 		contact_vel_threshold=contact_vel_threshold,
 		contact_height_threshold=contact_height_threshold,
-		extra={"orientation_mode": unified_motion.orientation_mode} if unified_motion is not None else None,
 	)
 
 	fps = float(args.fps) if args.fps > 0.0 else inferred_fps

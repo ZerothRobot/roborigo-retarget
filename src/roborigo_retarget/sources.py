@@ -1,7 +1,7 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    源动作分发：按扩展名选择 BVH / glTF / 统一骨架 NPZ 解析器，并可选重采样。
+    源动作分发：按扩展名选择 BVH / 统一骨架 NPZ 解析器，并可选重采样。
 """
 
 from __future__ import annotations
@@ -12,18 +12,15 @@ import numpy as np
 from scipy.spatial.transform import Rotation, Slerp
 
 from .bvh import load_bvh
-from .glb import load_glb
 from .skeleton import SkeletonBundle
 
-SUPPORTED_EXTENSIONS = {".bvh", ".glb", ".gltf", ".npz"}
+SUPPORTED_EXTENSIONS = {".bvh", ".npz"}
 
 
 def detect_source_format(path: Path) -> str:
     suffix = Path(path).suffix.lower()
     if suffix == ".bvh":
         return "bvh"
-    if suffix in {".glb", ".gltf"}:
-        return "gltf"
     if suffix == ".npz":
         return "unified"
     raise ValueError(f"不支持的源动作格式：{suffix}")
@@ -36,14 +33,11 @@ def load_bundle(
     unit: str = "auto",
     up_axis: str = "auto",
     fps: float | None = None,
-    clip: int = 0,
 ) -> SkeletonBundle:
     path = Path(path)
     fmt = detect_source_format(path) if source_format == "auto" else source_format
     if fmt == "bvh":
         bundle = load_bvh(path, unit=unit, up_axis=up_axis)
-    elif fmt == "gltf":
-        bundle = load_glb(path, target_fps=float(fps) if fps else 30.0, clip=clip)
     elif fmt == "unified":
         bundle = SkeletonBundle.load(path)
     else:

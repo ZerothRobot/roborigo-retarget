@@ -35,9 +35,14 @@
      `asset/robot/roborigo/mjcf/roborigo_retarget.xml`（由 RoboRigo 描述派生的重定向模型，
      见第 2 节），均非上游内容。
   7. 重写 `README.md`；上游 README 保留为 `docs/retargeting-en.md` / `docs/retargeting-zh.md`。
+  8. `scripts/smpl_replay.py` 增加 BVH 源适配接缝：`build_replay_buffers` 先调用
+     本仓库 provider，命中时返回 24 个重定向节点；`main` 用 provider 的接触位置/状态覆盖
+     上游接触序列。
+  9. 新增 `config/skeleton/source_bone_mappings.yaml`、`src/roborigo_retarget/` 包与
+     `tool/render_video.py`，均非上游内容。
 
-  除以上配置默认值、文档与新增 RoboRigo 资产外，`scripts/` 与 `bash/` 的算法与
-  行为与上游一致。
+  除以上配置默认值、文档、新增 RoboRigo 资产与第 8 条的源适配接缝外，`scripts/` 与
+  `bash/` 的算法与行为与上游一致。
 
 ---
 
@@ -82,7 +87,7 @@
   and Local Motion Phases*，2022）
 - **位置**：本地 `/home/zero/Documents/100STYLE`（不在本仓库内）
 - **许可证**：CC BY 4.0
-- **用途**：验证 `scripts/motion_replay.py` 的 BVH 路线并录制对比视频；
+- **用途**：验证 `scripts/smpl_replay.py` 的 BVH 路线并录制对比视频；
   视频与中间产物位于 `output_data/`（不入库），本仓库不分发数据本身。
 
 | 位置 | 来源 | 许可证 |

@@ -1,6 +1,6 @@
 # roborigo-retarget
 
-人体动作（SMPL-X / BVH / GLB）或源机器人动作 → RoboRigo 关节轨迹的重定向流水线。
+人体动作（SMPL-X / BVH）或源机器人动作 → RoboRigo 关节轨迹的重定向流水线。
 
 代码与算法来自开源项目 **[ccrpRepo/robot_retargeter](https://github.com/ccrpRepo/robot_retargeter)**，
 本仓库只删除其余机器人、保留 Unitree G1 作为源机器人，并新增 RoboRigo 作为目标机器人。
@@ -12,7 +12,7 @@
 
 ```
 ① Replay / 关键点提取
-   SMPL-X (.npz)、BVH / GLB 或源机器人 (.csv) ──▶ 骨架关键点
+   SMPL-X (.npz)、BVH 或源机器人 (.csv) ──▶ 骨架关键点
 
 ② 重定向
    关键点 ──▶ 逆运动学（mink + MuJoCo）──▶ RoboRigo 关节轨迹
@@ -33,19 +33,18 @@ roborigo-retarget/
 │   │   └── roborigo.yaml         # 目标机器人：RoboRigo
 │   └── skeleton/
 │       ├── skeleton.yaml         # SMPL-X 骨架定义
-│       └── source_bone_mappings.yaml  # BVH / GLB 骨骼别名表
+│       └── source_bone_mappings.yaml  # BVH 骨骼别名表
 ├── scripts/
 │   ├── smpl_replay.py            # 人体动作回放与关键点提取
 │   ├── robot_replay.py           # 源机器人动作回放与关键点提取
 │   ├── robot_retarget.py         # 核心重定向
 │   ├── multi_robot_visualize.py  # 多机器人并排可视化
-│   ├── motion_replay.py          # BVH / GLB / 统一骨架 → 关键点
-│   ├── import_motion.py          # BVH / GLB → 统一骨架 NPZ
+│   ├── import_motion.py          # BVH → 统一骨架 NPZ
 │   └── convert_bones_to_lafan1.py# BONES-SEED → LAFAN1 格式转换
 ├── bash/
 │   ├── retarget_from_robot.sh    # 源机器人动作 → 目标机器人（一键）
 │   └── retarget_from_smplx.sh    # SMPL-X 人体动作 → 目标机器人（一键）
-├── src/roborigo_retarget/        # BVH / GLB 解析、统一骨架契约与接触检测
+├── src/roborigo_retarget/        # BVH 解析、统一骨架契约与接触检测
 ├── tool/render_video.py          # 机器人与原始骨架并排渲染为 MP4
 ├── asset/
 │   ├── robot/
@@ -61,7 +60,7 @@ roborigo-retarget/
 ├── docs/
 │   ├── retargeting-zh.md         # 上游算法文档（中文）
 │   ├── retargeting-en.md         # 上游算法文档（英文）
-│   ├── bvh-glb-support-design.md # BVH / GLB 源支持设计
+│   ├── bvh-support-design.md     # BVH 源支持设计
 │   └── figures/                  # 文档插图
 └── output_data/                  # 输出关键点与关节轨迹（不入库）
 ```
@@ -163,44 +162,35 @@ python scripts/multi_robot_visualize.py --motion dance1_subject2_from_g1 \
 输出位置：关键点在 `output_data/keypoints/<robot>/`，关节轨迹在
 `output_data/robot_motion/`。
 
-### 4）BVH / GLB 动作源
+### 4）BVH 动作源
 
-`scripts/motion_replay.py` 直接把 BVH、GLB/glTF 或已转换的统一骨架 NPZ 变成关键点，
-再交给 `robot_retarget.py`。骨骼名通过 `config/skeleton/source_bone_mappings.yaml`
-映射到 SMPL 语义节点；缺失的 toe / hand 由相邻骨骼合成。
+`scripts/smpl_replay.py` 直接接受 BVH 或已转换的统一骨架 NPZ；SMPL-X 分支保持不变。
+骨骼名通过 `config/skeleton/source_bone_mappings.yaml` 映射到 SMPL 语义节点，
+缺失的 toe / hand 由相邻骨骼合成。
 
 ```bash
-# BVH → 关键点（100STYLE 样例）
-python scripts/motion_replay.py \
-  --motion-file /path/to/Angry_FW.bvh \
-  --robot-config config/robot/roborigo.yaml
-
-# GLB → 关键点（默认对 GLB 开启姿态参考帧校准）
-python scripts/motion_replay.py \
-  --motion-file /path/to/motion.glb \
+# BVH → 关键点
+python scripts/smpl_replay.py --no-viewer \
+  --motion_file /path/to/Angry_FW.bvh \
   --robot-config config/robot/roborigo.yaml
 
 # 关键点 → 关节轨迹
 python scripts/robot_retarget.py --config config/robot/roborigo.yaml \
   --keypoints-name Angry_FW
-
-# 只做格式转换，便于复用或单独渲染
-python scripts/import_motion.py --motion-file /path/to/Angry_FW.bvh \
-  --output output_data/unified/Angry_FW.npz
 ```
 
-| 参数 | 说明 |
-|---|---|
-| `--source-type` | `auto` / `bvh` / `gltf` / `unified` |
-| `--fps` | 目标帧率；0 表示保持源帧率（GLB 缺省 30） |
-| `--unit` | BVH 长度单位，默认按非根 OFFSET 自动识别 |
-| `--up-axis` | 源坐标上轴，默认 `auto`（BVH / glTF 为 Y-up，导入时转为 Z-up） |
-| `--orientation-calibration` | `auto` / `on` / `off`；auto 仅对 GLB 开启 |
-| `--start-frame` / `--end-frame` / `--stride` | 帧区间裁剪与抽帧（帧率按 stride 折算） |
+需要覆盖长度单位、上轴或帧率时，先转成统一骨架 NPZ：
+
+```bash
+python scripts/import_motion.py --motion-file /path/to/motion.bvh \
+  --output output_data/unified/motion.npz --unit auto --up-axis auto --fps 60
+python scripts/smpl_replay.py --no-viewer --motion_file output_data/unified/motion.npz \
+  --robot-config config/robot/roborigo.yaml
+```
 
 ### 5）视频渲染
 
-`tool/render_video.py` 支持机器人 CSV 与原始骨架（BVH / GLB / NPZ）混合并排渲染：
+`tool/render_video.py` 支持机器人 CSV 与原始骨架（BVH / 统一骨架 NPZ）混合并排渲染：
 
 ```bash
 # 原始骨架 vs 重定向机器人
@@ -216,7 +206,7 @@ python tool/render_video.py --out output_data/preview/robot.mp4 \
   --start 0 --end 900
 ```
 
-参数：`--view` 可重复（`robot:<config>=<csv>` 或 `skeleton:<bvh|glb|npz>`）、
+参数：`--view` 可重复（`robot:<config>=<csv>` 或 `skeleton:<bvh|npz>`）、
 `--label`、`--distance` 与 `--view` 一一对应；`--start/--end/--stride` 对所有视图同步裁剪；
 `--fps` 为源帧率，写入视频的帧率为 `fps / stride`。
 
@@ -270,13 +260,10 @@ python scripts/convert_bones_to_lafan1.py --input-csv dataset/bones_g1_origin/bo
 | 100STYLE `Angry_FW.bvh` → RoboRigo | 4942 | 1.09 cm | 8.1° | — | — |
 | 100STYLE `Chicken_FW.bvh` → RoboRigo | 8480 | 1.26 cm | 8.0° | — | — |
 | 100STYLE `Elated_FW.bvh` → RoboRigo | 5223 | 0.94 cm | 7.7° | — | — |
-| GLB `cranberry` → RoboRigo | 1613 | 1.81 cm | 39.9° | — | — |
 
 两条路线均无 NaN、无关节越限。上述数值由一次完整运行统计，重跑可能因求解器版本略有差异。
 
-BVH / GLB 路线按 `--fps` 或源帧率重定向（100STYLE 与 Cranberry GLB 均为 60 / 30 fps 原生帧率）。
-GLB 骨骼的局部轴约定与 SMPL 差异较大，姿态参考帧校准后姿态残差仍约 40°，位置残差不受影响；
-BVH 路线默认不做该校准（骨骼轴向已与机器人一致，校准反而会引入附加偏移）。
+BVH 路线按源帧率重定向（100STYLE 为 60 fps）。
 
 **已知限制**：上游算法不含足底落地后处理，足部俯仰时网格角点仍可能低于地面。
 源机器人路线接触相单帧最低约 −8 cm，需要在后处理或训练侧另行处理；SMPL-X 路线约 −3 cm。
@@ -312,8 +299,8 @@ BVH 路线默认不做该校准（骨骼轴向已与机器人一致，校准反�
 上游未声明 `LICENSE` 文件，使用范围以上游作者的约定为准。机器人描述、动作数据集与
 Python 依赖的来源、版权与许可证见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)。
 上游算法文档保留在 [`docs/retargeting-zh.md`](docs/retargeting-zh.md)（中文）与
-[`docs/retargeting-en.md`](docs/retargeting-en.md)（英文）。BVH / GLB 支持的设计见
-[`docs/bvh-glb-support-design.md`](docs/bvh-glb-support-design.md)。
+[`docs/retargeting-en.md`](docs/retargeting-en.md)（英文）。BVH 支持的设计见
+[`docs/bvh-support-design.md`](docs/bvh-support-design.md)。
 
 100STYLE 数据不在本仓库内，来源于 Ian Mason 等人的
 [100STYLE Dataset](https://www.ianxmason.com/100style/)（CC BY 4.0），

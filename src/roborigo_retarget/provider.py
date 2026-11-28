@@ -1,7 +1,7 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    重定向源适配层入口：识别 BVH / glTF / 统一骨架 NPZ，产出 24 个重定向节点
+    重定向源适配层入口：识别 BVH / 统一骨架 NPZ，产出 24 个重定向节点
     与接触覆盖，并声明姿态跟踪策略。供 scripts/smpl_replay.py 调用。
 """
 
@@ -18,7 +18,7 @@ from .naming import DEFAULT_ALIAS_PATH
 from .skeleton import SkeletonBundle
 from .sources import load_bundle
 
-UNIFIED_SUFFIXES = {".bvh", ".glb", ".gltf"}
+UNIFIED_SUFFIXES = {".bvh"}
 _UNIFIED_NPZ_FIELDS = {"bone_names", "parents", "positions", "quaternions", "framerate"}
 
 
@@ -27,7 +27,6 @@ class UnifiedMotion:
     positions: np.ndarray
     quaternions: np.ndarray
     fps: float
-    orientation_mode: str
     source_format: str
 
 
@@ -53,6 +52,8 @@ def build_unified_buffers(
     aliases_path: Path = DEFAULT_ALIAS_PATH,
 ) -> UnifiedMotion | None:
     motion_file = Path(motion_file)
+    if motion_file.suffix.lower() in {".glb", ".gltf"}:
+        raise ValueError("GLB/glTF 源支持已移除；请使用 BVH 或统一骨架 NPZ")
     if not detect_unified_motion(motion_file):
         return None
     bundle: SkeletonBundle = load_bundle(motion_file)
@@ -63,12 +64,10 @@ def build_unified_buffers(
     offset = np.asarray(translation_offset, dtype=np.float32).reshape(3)
     if np.any(offset):
         positions = positions + offset
-    orientation_mode = "position_only" if bundle.source_format in {"glb", "gltf"} else "tracked"
     return UnifiedMotion(
         positions=positions,
         quaternions=quaternions,
         fps=float(bundle.framerate),
-        orientation_mode=orientation_mode,
         source_format=bundle.source_format,
     )
 

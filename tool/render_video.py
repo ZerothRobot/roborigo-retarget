@@ -2,7 +2,7 @@
 # Copyright (c) 2026-2027 zh
 """
 内容：
-    把重定向动作 CSV 或原始动作骨架（BVH / GLB / 统一骨架 NPZ）渲染为并排 MP4。
+    把重定向动作 CSV 或原始 BVH 骨架（或统一骨架 NPZ）渲染为并排 MP4。
     机器人视图使用机器人 MJCF；骨架视图使用胶囊与关节球绘制，二者可混合对比。
 
 用法：
@@ -286,13 +286,13 @@ def parse_view(spec: str) -> tuple[str, str, str]:
         return "robot", name, path
     if kind == "skeleton":
         return "skeleton", "", rest
-    raise ValueError(f"未知视图类型：{kind}（应为 robot:<name>=<csv> 或 skeleton:<path>）")
+    raise ValueError(f"未知视图类型：{kind}（应为 robot:<name>=<csv> 或 skeleton:<bvh|npz>）")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Render robot retarget CSV and/or raw motion skeletons to MP4.")
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument("--view", action="append", required=True, help="robot:<name>=<csv> 或 skeleton:<bvh|glb|npz>")
+    parser.add_argument("--view", action="append", required=True, help="robot:<name>=<csv> 或 skeleton:<bvh|npz>")
     parser.add_argument("--label", action="append", default=[])
     parser.add_argument("--distance", action="append", type=float, default=[])
     parser.add_argument("--width", type=int, default=640)
