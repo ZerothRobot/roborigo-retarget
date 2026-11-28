@@ -34,5 +34,6 @@ dependencies = [
 Upstream = "https://github.com/ccrpRepo/robot_retargeter"
 
 [tool.setuptools]
-# 重定向算法以 scripts/ 直接运行，不提供 Python 包；本文件只用于声明依赖。
-packages = []
+# 重定向算法以 scripts/ 直接运行；src/ 只承载 BVH / GLB 解析与统一骨架契约。
+package-dir = {"" = "src"}
+packages = ["roborigo_retarget"]

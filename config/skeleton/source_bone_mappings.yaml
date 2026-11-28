@@ -1,0 +1,121 @@
+# 源骨骼名 -> SMPL 语义节点（scripts/smpl_replay.py 的 SKELETON_TO_SMPL 键）。
+#
+# 解析规则：按列表顺序尝试，先匹配到的骨骼被占用；匹配前统一去掉命名空间
+# （mixamorig:、Armature|）、大小写与非字母数字字符。
+# 需要优先匹配更“专有”的名字，例如 100STYLE 的 LeftCollar、Cranberry 的 b_l_shoulder。
+canonical_bones:
+  hips:
+    - Hips
+    - pelvis
+    - p_pelvis
+    - b_pelvis
+    - b_root
+    - Root
+  spine1:
+    - Spine
+    - Chest
+    - b_spine1
+    - spine1
+  spine2:
+    - Spine1
+    - Chest2
+    - b_spine2
+    - spine2
+  chest:
+    - Spine2
+    - Chest3
+    - Chest4
+    - b_spine3
+    - chest
+  neck:
+    - Neck
+    - b_neck0
+    - neck
+  head:
+    - Head
+    - b_head
+    - head
+
+  left_shoulder:
+    - LeftCollar
+    - b_l_shoulder
+    - LeftShoulder
+    - left_clavicle
+  left_arm:
+    - LeftArm
+    - LeftUpperArm
+    - b_l_arm
+    - LeftShoulder
+  left_fore_arm:
+    - LeftForeArm
+    - LeftElbow
+    - LeftLowerArm
+    - b_l_forearm
+  left_hand:
+    - LeftHand
+    - LeftWrist
+    - b_l_wrist
+    - b_l_hand
+
+  right_shoulder:
+    - RightCollar
+    - b_r_shoulder
+    - RightShoulder
+    - right_clavicle
+  right_arm:
+    - RightArm
+    - RightUpperArm
+    - b_r_arm
+    - RightShoulder
+  right_fore_arm:
+    - RightForeArm
+    - RightElbow
+    - RightLowerArm
+    - b_r_forearm
+  right_hand:
+    - RightHand
+    - RightWrist
+    - b_r_wrist
+    - b_r_hand
+
+  left_up_leg:
+    - LeftUpLeg
+    - LeftHip
+    - LeftThigh
+    - b_l_upleg
+  left_leg:
+    - LeftLeg
+    - LeftKnee
+    - LeftShin
+    - LeftLowerLeg
+    - b_l_leg
+  left_foot:
+    - LeftFoot
+    - LeftAnkle
+    - b_l_foot
+  left_toe:
+    - LeftToe
+    - LeftToeBase
+    - LeftToeEnd
+    - b_l_toe
+
+  right_up_leg:
+    - RightUpLeg
+    - RightHip
+    - RightThigh
+    - b_r_upleg
+  right_leg:
+    - RightLeg
+    - RightKnee
+    - RightShin
+    - RightLowerLeg
+    - b_r_leg
+  right_foot:
+    - RightFoot
+    - RightAnkle
+    - b_r_foot
+  right_toe:
+    - RightToe
+    - RightToeBase
+    - RightToeEnd
+    - b_r_toe
