@@ -1,0 +1,63 @@
+{
+  "schema": 1,
+  "robot": "RoboRigo",
+  "dof": 21,
+  "nq": 28,
+  "nv": 27,
+  "fps": 50.0,
+  "sources": {
+    "locomotion": "CMU MoCap / dm_control subsets (LOCOMOTION_SMALL + RUN_JUMP_TINY + GET_UP)",
+    "stunt": "CMU MoCap / subjects 49,55,56,75,88,89,90,118,127,128,135,15,93,94,103,131,137,123,33,34"
+  },
+  "license": "CMU MoCap: free for all uses incl. commercial, redistribution of the data itself not permitted",
+  "pools": {
+    "locomotion": {
+      "clips": 267,
+      "frames": 192050,
+      "fps": 50.0,
+      "hours": 1.067,
+      "duration_s": 3841.0,
+      "median_clip_s": 7.46,
+      "longest_clip": {
+        "name": "38_04",
+        "seconds": 143.86
+      },
+      "speed_p90_mps": 0.253,
+      "speed_max_mps": 1.617,
+      "metrics": {
+        "foot_slip_mps": 0.0655,
+        "sole_planted_pct": 84.8,
+        "penetration_pct": 0.0,
+        "limit_violation_pct": 0.0,
+        "torque_over_pct": 16.35,
+        "self_penetration_pct": 0.8,
+        "joint_accel_p95": 28.75,
+        "root_jerk_p95": 409.15
+      }
+    },
+    "stunt": {
+      "clips": 111,
+      "frames": 66462,
+      "fps": 50.0,
+      "hours": 0.369,
+      "duration_s": 1329.24,
+      "median_clip_s": 4.66,
+      "longest_clip": {
+        "name": "15_02",
+        "seconds": 183.06
+      },
+      "speed_p90_mps": 0.542,
+      "speed_max_mps": 2.093,
+      "metrics": {
+        "foot_slip_mps": 0.019,
+        "sole_planted_pct": 94.45,
+        "penetration_pct": 0.0,
+        "limit_violation_pct": 0.0,
+        "torque_over_pct": 5.2,
+        "self_penetration_pct": 0.7,
+        "joint_accel_p95": 39.2,
+        "root_jerk_p95": 635.4
+      }
+    }
+  }
+}

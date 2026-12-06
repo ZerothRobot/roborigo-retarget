@@ -1,0 +1,12 @@
+numpy>=1.24
+scipy>=1.10
+mujoco>=3.0
+omegaconf>=2.3
+PyYAML>=6.0
+Pillow>=10.0
+imageio>=2.31
+imageio-ffmpeg>=0.4.9
+# 重定向引擎（MIT）
+# pip install "frdv @ git+https://github.com/DARoSLab/FRDV.git"
+# 机器人模型（不在本仓库）
+# pip install "roborigo-description @ git+https://github.com/ZerothRobot/roborigo-description.git"

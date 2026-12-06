@@ -1,0 +1,19 @@
+cff-version: 1.2.0
+title: RoboRigo Motion Retargeting Pipeline
+message: 引用本仓库时请同时引用其依赖的上游项目（见 THIRD_PARTY_NOTICES.md）。
+type: software
+authors:
+  - name: ZerothRobot
+license: MIT
+references:
+  - type: software
+    title: "FRDV: Fast and Robust Retargeting with Dynamics Validation"
+    authors:
+      - name: DARoSLab
+    repository: https://github.com/DARoSLab/FRDV
+    license: MIT
+  - type: dataset
+    title: CMU Graphics Lab Motion Capture Database
+    authors:
+      - name: Carnegie Mellon University Graphics Lab
+    url: http://mocap.cs.cmu.edu/

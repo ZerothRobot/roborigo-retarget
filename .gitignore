@@ -1,0 +1,23 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+*.egg-info/
+
+# 动作数据不入库（CMU 许可不允许再分发数据本身）
+data/cmu/locomotion/*.npz
+data/cmu/stunt/*.npz
+
+# 输出
+output/
+out/
+output/**/*.mp4
+output/**/*.png
+
+# 环境
+.env
+CMU_ROOT.local
+
+# 系统
+.DS_Store
+Thumbs.db
